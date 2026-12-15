@@ -78,6 +78,7 @@ export type Data = {
     sessions: Session[];
     history: Race[];
     models: Record<string, Model[]>;
+    sessionAssets?: Record<string, string>;
 };
 export const id = (s: Session) => [s.year, s.rnd, s.kind].join('-');
 export const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;

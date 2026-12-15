@@ -14,4 +14,12 @@ All 90 rounds now available in the results selector. Added four-driver replay, c
 
 ## Publication workflow
 
-The owner authorized GitHub pushes for major updates and a public Render deployment. The default branch is the release branch. Render's static-site build imports data, rebuilds the dashboard and publishes only the web entry point. The historical cache, local credentials and developer environment are excluded.
+The owner authorized GitHub pushes for major updates and a public Render deployment. The default branch is the release branch. Render's static-site build imports data, rebuilds the dashboard and publishes the web entry point and compressed session assets. The historical cache, local credentials and developer environment are excluded.
+
+
+## Season-switch release
+
+- Keep all six workspaces accessible across seasons and preserve the selected workspace when switching events.
+- Default online import: Spanish GP races for 2021–2024 and 2021 British qualifying. The featured race is preferred when switching seasons; other weekends remain results-only until imported. Results-only race analysis reports grid-to-finish changes and recorded fastest laps.
+- Hosted build loads compressed telemetry assets on demand rather than embedding all sessions in the page. Verified the production shell, session fetch/retry, archived data behavior, and season navigation using the existing cached sessions.
+- Existing 21 Python tests, TypeScript/ESLint/build and both Playwright scenarios passed locally (separate single-process browser invocations due to the sandbox). DNS prevents new FastF1 imports and direct GitHub pushes from this environment. Online season coverage is checked by CI after importing the new sessions.

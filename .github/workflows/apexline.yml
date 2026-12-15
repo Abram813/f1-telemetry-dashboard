@@ -21,9 +21,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: cache
-          key: apexline-historical-v1
+          key: apexline-historical-v2
       - run: python -m apex.ingest
       - run: python -m apex.models
       - run: npm run build && python -m pytest -q
       - run: npx playwright install --with-deps chromium
-      - run: npm test
+      - run: REQUIRE_FULL_COVERAGE=1 npm test

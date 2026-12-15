@@ -1,6 +1,7 @@
 const {test,expect}=require('@playwright/test')
 const {pathToFileURL}=require('node:url')
 const {resolve}=require('node:path')
+const fs=require('node:fs')
 const url=pathToFileURL(resolve('dist/index.html')).href
 test('Explore historical sessions, controls, models and mobile display', async({page:p})=>{
   const errors=[]
@@ -72,6 +73,10 @@ test('Explore historical sessions, controls, models and mobile display', async({
   await select('Profile','Team')
   await expect(p.locator('tbody').last().locator('tr')).toHaveCount(24)
   await select('Season','2024')
+  await expect(p.locator('h1')).toHaveText('Profiles')
+  await expect(p.getByLabel('Season history')).toHaveValue('2024')
+  await go('Overview')
+  await select('Grand Prix','1')
   await expect(p.locator('.callout')).toContainText('Results archive')
   await select('Season','2021')
   await select('Grand Prix','10')
@@ -83,5 +88,81 @@ test('Explore historical sessions, controls, models and mobile display', async({
     await go(page)
     expect(await p.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(390)
   }
+  expect(errors).toEqual([])
+})
+
+
+test('Hosted season switching loads real sessions and keeps every workspace visible', async ({page:p})=>{
+  test.setTimeout(120000)
+  const errors=[], requested=[]
+  let failOnce=true
+  p.on('pageerror',err=>errors.push(err.message))
+  await p.route('https://apexline.test/**',async route=>{
+    const path=new URL(route.request().url()).pathname
+    if(path==='/')return route.fulfill({path:resolve('dist/site/index.html'),contentType:'text/html'})
+    if(!/^\/sessions\/\d{4}-\d+-[A-Z0-9]+-[a-f0-9]+\.bin$/.test(path))return route.fulfill({status:404})
+    requested.push(path)
+    if(failOnce){failOnce=false;return route.fulfill({status:503})}
+    await route.fulfill({path:resolve('dist/site'+path),contentType:'application/octet-stream'})
+  })
+  const select=(name,value)=>p.getByLabel(name,{exact:true}).selectOption(value)
+  const go=name=>p.locator('aside').getByRole('button',{name,exact:true}).click()
+  const tabs=['Overview','Telemetry','Race analysis','Strategy','Models','Profiles']
+  const assertTabs=async()=>{for(const tab of tabs)await expect(p.locator('aside').getByRole('button',{name:tab,exact:true})).toBeVisible()}
+  await p.goto('https://apexline.test/')
+  await expect(p.getByText('Session could not load')).toBeVisible()
+  await p.getByRole('button',{name:'Retry session'}).click()
+  await expect(p.locator('.map line')).toHaveCount(300)
+  await assertTabs()
+  await go('Telemetry')
+  await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
+  const before=requested.length
+  await select('Season','2024')
+  await expect(p.locator('h1')).toHaveText('Telemetry')
+  await assertTabs()
+  // Full production builds must include the four real Spanish GP races.
+  const fullCoverage=fs.readdirSync('dist/site/sessions').some(f=>f.startsWith('2024-10-R-'))
+  if(process.env.REQUIRE_FULL_COVERAGE)expect(fullCoverage).toBe(true)
+  if(fullCoverage){
+    await expect(p.getByLabel('Grand Prix')).toHaveValue('10')
+    await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
+    expect(requested.length).toBeGreaterThan(before)
+    for(const [year,round] of [['2022','6'],['2023','7'],['2024','10']]){
+      await select('Season',year)
+      await expect(p.getByLabel('Grand Prix')).toHaveValue(round)
+      await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
+      await go('Race analysis')
+      await expect(p.getByRole('heading',{name:'Race progression'})).toBeVisible()
+      await go('Strategy')
+      await expect(p.getByRole('heading',{name:'Stint history'})).toBeVisible()
+      await go('Models')
+      await expect(p.getByRole('heading',{name:'Forward validation'})).toBeVisible()
+      await go('Telemetry')
+    }
+  }else{
+    await expect(p.getByText('Telemetry · Data unavailable')).toBeVisible()
+  }
+  await select('Grand Prix','1')
+  await expect(p.getByText('Telemetry · Data unavailable')).toBeVisible()
+  await assertTabs()
+  await go('Race analysis')
+  await expect(p.getByRole('heading',{name:'Grid to finish'})).toBeVisible()
+  await go('Strategy')
+  await expect(p.getByText('Strategy · Data unavailable')).toBeVisible()
+  await go('Models')
+  await expect(p.getByText('Models · Data unavailable')).toBeVisible()
+  await go('Profiles')
+  await expect(p.getByLabel('Season history')).toHaveValue('2024')
+  await go('Overview')
+  await select('Season','2021')
+  await expect(p.getByLabel('Grand Prix')).toHaveValue('4')
+  await expect(p.locator('.map line')).toHaveCount(300)
+  await select('Grand Prix','10')
+  await expect(p.locator('.map line')).toHaveCount(300)
+  await go('Strategy')
+  await expect(p.getByText('Strategy · Data unavailable')).toBeVisible()
+  await p.getByRole('button',{name:'Open Spanish Grand Prix · 2021'}).click()
+  await expect(p.getByRole('heading',{name:'Strategy simulator'})).toBeVisible()
+  await assertTabs()
   expect(errors).toEqual([])
 })

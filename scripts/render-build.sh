@@ -9,5 +9,4 @@ npm ci --no-audit --no-fund
 .venv/bin/python -m apex.models
 npm run build
 # Publish only the built dashboard (no intermediate archives or caches).
-mkdir -p dist/site
-cp dist/index.html dist/site/index.html
+test -f dist/site/index.html

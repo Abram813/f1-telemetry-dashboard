@@ -7,7 +7,8 @@ A browser-based workbench for comparing laps, investigating pit cycles and testi
 ## Explore
 
 - Switch between 90 race classifications from 2021–2024. The archive has 1,799 result entries. Driver and team profiles include qualifying, head-to-head results, points progression and finish dispersion.
-- Replay Barcelona 2021 race laps or Silverstone 2021 qualifying laps. The local build includes 1,080 and 121 usable traces respectively. Other weekends offer results only until ingested.
+- The default online import includes the Spanish Grand Prix races of 2021, 2022, 2023 and 2024, plus 2021 British qualifying. Changing seasons selects an imported race when available and keeps the current workspace. Event labels distinguish telemetry-enabled sessions from results-only weekends.
+- All race weekends have classification and profiles; results-only race analysis also provides grid-to-finish and recorded fastest-lap tables. Telemetry, stint strategy and trained models require actual lap data, and their tabs explain the missing coverage rather than disappearing.
 - Compare up to four laps on seven synchronized Plotly channels. Switch track layers, scrub the clock, hover a chart, pan or zoom, and export CSV or PNG. The URL fragment remembers the session, page, drivers and lap choices. Share it with someone using the same build.
 - Explore position, pace, same-lap time gaps, safety-car laps and pit timing. Compare observed stint slopes and try a counterfactual stop schedule.
 - Inspect three forward tests with error metrics, feature importance and held-out predictions. The pit model underperforms its baseline.
@@ -31,7 +32,7 @@ npm run build
 python -m uvicorn apex.server:app --host 127.0.0.1 --port 8000
 ```
 
-With the two FastF1 sessions and Jolpica history already in cache, use python -m apex.ingest --offline. The original dashboard runs with F1LAB_OFFLINE=1 streamlit run app.py against a warm cache. Only load trusted local FastF1 caches because they contain serialized Python objects.
+With the original two FastF1 sessions and Jolpica history already in cache, use python -m apex.ingest --offline. An offline build retains any additional snapshots already imported; to ingest more from a warm FastF1 cache, specify --offline and the desired --session arguments. The original dashboard runs with F1LAB_OFFLINE=1 streamlit run app.py against a warm cache. Only load trusted local FastF1 caches because they contain serialized Python objects.
 
 To add an event from 2018 onward, specify year, round and FastF1 session. Coverage varies. Repeat --session for additional sessions. Refit and rebuild after every import. For example, to request Monza in 2023, run
 
@@ -119,7 +120,7 @@ SHOTS=1 updates screenshots during the Playwright run. SINGLE_PROCESS=1 enables 
 
 - The scores in the standings are race points only. Sprint points, penalties applied outside classifications and full championship tie-breaks are omitted. Profile non-finishes include exclusions and non-starts.
 - The two cached sessions lacked weather time series and official corner coordinates. The Spanish race has a dry-condition label. Corner markers are estimates from the recorded trajectories. Other sessions use available FastF1 metadata. Position changes can reflect retirements and pit cycles, so there is no asserted overtake count.
-- New telemetry sessions increase the embedded file size. For a larger archive, load traces on demand through a paginated API, add authoritative standings and weather, and validate models by holding out entire races before using forecasts for decisions.
+- The standalone offline HTML grows as sessions are imported. The hosted static site uses compressed, versioned session assets loaded on demand. Future work includes broader telemetry event coverage, authoritative standings and weather, and model validation by holding out entire races.
 - The package registry and live upstream services were unreachable during the build. Fresh network imports, PostgreSQL, hosted CI, Docker and live TCP serving require verification on a connected host.
 
 ## Attribution and rights
@@ -128,6 +129,6 @@ Independent educational project. No affiliation with Formula 1, the FIA or any t
 
 ## Public portfolio deployment
 
-The Render Blueprint in `render.yaml` defines an auto-deploying static site. It uses the same interactive build as the offline demo, so there is no always-on API process or database charge. Render will install the pinned dependencies, import the selected historical sessions, evaluate models and publish `dist/site/index.html`. The build requires access to FastF1 and Jolpica. The local cache, intermediate Plotly bundle and raw upstream responses remain outside the repository. The published page includes the processed analytical observations needed for its interactive charts.
+The Render Blueprint in `render.yaml` defines an auto-deploying static site. It uses the same interactive build as the offline demo, so there is no always-on API process or database charge. Render will install the pinned dependencies, import the selected historical sessions, evaluate models and publish `dist/site/`, including the catalog and compressed telemetry files. The hosted site loads only the selected session, while the offline build embeds the full imported dataset. The build requires access to FastF1 and Jolpica. The local cache, intermediate Plotly bundle and raw upstream responses remain outside the repository. The published page includes the processed analytical observations needed for its interactive charts.
 
 Major tested updates are committed to the GitHub default branch. Render's auto-deploy follows those commits. For an existing Render static site set the branch to `main`, the build command to `bash scripts/render-build.sh`, and the publish directory to `dist/site`. Set the Python and Node versions from the Blueprint. The public demo is independent and non-commercial. API routes and SQL persistence remain available when running the project locally.

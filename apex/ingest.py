@@ -16,6 +16,14 @@ from f1lab.data import configure_cache, lap_inclusion
 
 ROOT = Path("cache")
 DB = os.getenv("APEX_DB", "cache/apex.db")
+# Same circuit across seasons makes year-to-year comparisons useful.
+FEATURED_SESSIONS = [(2021, 4, 'R'), (2021, 10, 'Q'), (2022, 6, 'R'),
+                     (2023, 7, 'R'), (2024, 10, 'R')]
+LEGACY_SESSIONS = FEATURED_SESSIONS[:2]
+
+
+def string(value):
+    return "" if pd.isna(value) else str(value)
 
 
 def sec(t):
@@ -38,7 +46,7 @@ def trace(car, pos, start, duration):
     clock = np.r_[start, t[a:b], start+duration]
     dt = np.diff(clock)
     pt, x, y = pos
-    if max(dt) > 2 or pt[0] > start or pt[-1] < clock[-1]:
+    if len(pt) < 2 or max(dt) > 2 or pt[0] > start or pt[-1] < clock[-1]:
         return
     v = np.interp(clock, t[part], speed[part])
     dist = np.r_[0, np.cumsum(dt * (v[:-1]+v[1:])/7.2)]
@@ -73,16 +81,18 @@ def session(year, rnd, kind):
         laps = []
         for row in s.laps.pick_drivers(code).itertuples():
             n, duration = number(row.LapNumber), sec(row.LapTime)
+            if n is None:
+                continue
             reason = audit.get(n, "Unknown")
             if reason == "Included":
                 reason = ""
             tr = None if reason else trace(car, pos, sec(row.LapStartTime), duration)
-            laps.append(dict(n=n, time=duration, end=sec(row.Time), compound=row.Compound,
-                             age=number(row.TyreLife), stint=number(row.Stint), status=row.TrackStatus,
+            laps.append(dict(n=n, time=duration, end=sec(row.Time), compound=string(row.Compound) or "UNKNOWN",
+                             age=number(row.TyreLife), stint=number(row.Stint), status=string(row.TrackStatus),
                              pit=sec(row.PitInTime), out=sec(row.PitOutTime), p=number(row.Position),
                              sectors=[sec(row.Sector1Time),sec(row.Sector2Time),sec(row.Sector3Time)],
                              reason=reason, tr=tr))
-        drivers.append(dict(code=code, name=d.FullName, team=d.TeamName, color=d.TeamColor,
+        drivers.append(dict(code=code, name=string(d.FullName) or code, team=string(d.TeamName), color=string(d.TeamColor),
                             position=number(d.Position), laps=laps))
     if not any(l['tr'] for d in drivers for l in d['laps']):
         raise ValueError("No valid telemetry. Check cache, timing coverage or network.")
@@ -94,7 +104,7 @@ def session(year, rnd, kind):
     weather = None
     try:
         w = s.weather_data
-        if not w.empty:
+        if not w.empty and np.isfinite([w.AirTemp.mean(), w.TrackTemp.mean()]).all():
             weather = dict(air=round(w.AirTemp.mean(),1), track=round(w.TrackTemp.mean(),1),
                            rain=bool(w.Rainfall.any()))
     except fastf1.exceptions.DataNotLoadedError:
@@ -175,7 +185,7 @@ if __name__ == '__main__':
         for year in args.history if args.history is not None else range(2021,2025):
             download(year)
     save("history",history())
-    for y,r,k in args.session or [(2021,4,'R'),(2021,10,'Q')]:
+    for y,r,k in args.session or (LEGACY_SESSIONS if args.offline else FEATURED_SESSIONS):
         if int(y)<2018 or k not in ('R','Q','FP1','FP2','FP3','S','SQ'):
             p.error('Choose 2018 onward and a FastF1 session code')
         save(f"{y}-{r}-{k}",session(int(y),int(r),k))
