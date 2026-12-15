@@ -11,3 +11,8 @@ cache/
 *.egg-info/
 dist/
 build/
+
+.work/
+node_modules/
+test-results/
+!.env.example

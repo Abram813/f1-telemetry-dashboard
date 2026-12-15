@@ -32,6 +32,8 @@ def configure_cache() -> Path:
     path = cache_directory()
     path.mkdir(parents=True, exist_ok=True)
     fastf1.Cache.enable_cache(str(path))
+    if os.getenv("F1LAB_OFFLINE") == "1":
+        fastf1.Cache.offline_mode(True)
     return path
 
 

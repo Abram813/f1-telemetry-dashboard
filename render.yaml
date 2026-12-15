@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: apexline-f1-telemetry
+    runtime: static
+    branch: main
+    buildCommand: bash scripts/render-build.sh
+    staticPublishPath: ./dist/site
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: 24.11.1
+      - key: PYTHON_VERSION
+        value: 3.14.2

@@ -1,124 +1,133 @@
-# F1 Telemetry Dashboard
+# Apexline | F1 telemetry and race analytics
 
-A pit-wall dashboard for real historical Formula 1 laps. Select a season, Grand Prix, session, two drivers and a lap for each driver; compare speed, throttle and brake against distance; inspect a corner section; and read race stint pace by compound, stint and tyre age.
+A browser-based workbench for comparing laps, investigating pit cycles and testing pace forecasts. The example opens on Lewis Hamilton and Max Verstappen at Barcelona in 2021. The original Streamlit tool is preserved for raw-sample braking analysis in [the original guide](docs/STREAMLIT.md).
 
-Built with [FastF1](https://github.com/theOehrly/Fast-F1). The public telemetry is sampled, so the dashboard separates a **recorded brake-on sample** from the exact instant a driver pressed the pedal.
+![Barcelona replay, classification and linked speed traces](docs/overview.png)
 
-Repository: <https://github.com/Abram813/f1-telemetry-dashboard>
+## Explore
 
-[![fresh-clone-ci](https://github.com/Abram813/f1-telemetry-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/Abram813/f1-telemetry-dashboard/actions/workflows/ci.yml)
+- Switch between 90 race classifications from 2021–2024. The archive has 1,799 result entries. Driver and team profiles include qualifying, head-to-head results, points progression and finish dispersion.
+- Replay Barcelona 2021 race laps or Silverstone 2021 qualifying laps. The local build includes 1,080 and 121 usable traces respectively. Other weekends offer results only until ingested.
+- Compare up to four laps on seven synchronized Plotly channels. Switch track layers, scrub the clock, hover a chart, pan or zoom, and export CSV or PNG. The URL fragment remembers the session, page, drivers and lap choices. Share it with someone using the same build.
+- Explore position, pace, same-lap time gaps, safety-car laps and pit timing. Compare observed stint slopes and try a counterfactual stop schedule.
+- Inspect three forward tests with error metrics, feature importance and held-out predictions. The pit model underperforms its baseline.
 
-## What the dashboard shows
+[Walkthrough](PROJECT_WALKTHROUGH.md) · [Interview practice](INTERVIEW_PREP.md) · [Résumé bullets](RESUME_BULLETS.md) · [Verification log](PROGRESS.md)
 
-- Season, Grand Prix, session, qualifying phase, two drivers and one lap per driver.
-- A **fastest valid lap** shortcut for each driver, plus individual valid laps.
-- Official lap times, the faster driver and the whole-lap time difference.
-- Three linked charts: speed in km/h, throttle percentage and brake On/Off against distance in metres.
-- A distance slider and numeric bounds. The same section drives the chart shading, the measurements and the CSV export. Zooming or panning any chart keeps all three panels on the same distance range.
-- Each driver's minimum speed in the selected section.
-- The first recorded brake-on sample in the section, the previous Off sample and the observed condition.
-- An explicit **already braking at the start of the section** state. It is not treated as a new braking onset.
-- CSV export of the selected samples and a standalone interactive HTML chart.
-- For Race and Sprint sessions: lap pace by tyre compound, stint and tyre age, plus a lap-sequence view and green-flag pace-change table.
-- A complete lap-inclusion audit explaining which laps were included and why other laps were excluded.
+## Local start
 
-## Quick start
+The generated dist/index.html is standalone. On a Mac with an existing build, open it directly or run ./start.command in this directory and visit [localhost](http://127.0.0.1:8000). Stop the server with Control+C. Local history and builds are excluded from Git.
 
-Requires Python 3.14 and [uv](https://docs.astral.sh/uv/). From the repository folder, run these exact commands:
+For a fresh checkout use Python 3.14 and Node 24 or later. The first import needs network access. Commands below use macOS or Linux.
 
 ```bash
-uv venv --python 3.14
-uv pip install -r requirements.txt
-uv run streamlit run app.py
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+npm ci
+python -m apex.ingest
+python -m apex.models
+npm run build
+python -m uvicorn apex.server:app --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8501>. The first load needs internet access and can take a few minutes while FastF1 downloads the session. Later loads use `cache/`.
+With the two FastF1 sessions and Jolpica history already in cache, use python -m apex.ingest --offline. The original dashboard runs with F1LAB_OFFLINE=1 streamlit run app.py against a warm cache. Only load trusted local FastF1 caches because they contain serialized Python objects.
 
-The launch command works from a folder whose path contains spaces; the app and CI tests are exercised that way.
-
-## The built-in demo
-
-The app opens on **2021 → British Grand Prix → Qualifying**, **All qualifying**, **VER** and **HAM**, each on the fastest valid lap.
-
-Click **Use the 3,700–4,200 m section from the original exercise** (or set **From** to `3700` and **To** to `4200`) to reproduce the original comparison:
-
-| Measurement | Hamilton | Verstappen |
-|---|---:|---:|
-| Official lap time | 1:26.023 | 1:26.209 |
-| Minimum speed in 3,700–4,200 m | 216.0 km/h | 225.0 km/h |
-| First recorded brake-on sample | ≈3,916.4 m | ≈3,905.3 m |
-
-Hamilton's recorded brake-on sample is about **11.1 m farther** into the lap. That is a difference between sampled telemetry rows, not a measurement of the exact pedal-application instant. The app reports the signed difference as `HAM − VER = +11.1 m`.
-
-Run the same calculation outside the UI:
+To add an event from 2018 onward, specify year, round and FastF1 session. Coverage varies. Repeat --session for additional sessions. Refit and rebuild after every import. For example, to request Monza in 2023, run
 
 ```bash
-uv run python scripts/verify_exercise.py
+python -m apex.ingest --session 2023 15 R --history 2023
+python -m apex.models
+npm run build
 ```
 
-## How laps and braking are handled
+Use --history without years to skip remote result refreshes. Jolpica responses are paginated and retried with backoff and Retry-After handling. FastF1 manages its own HTTP cache and limits. A failed telemetry import leaves previously saved sessions intact. An interrupted first import may require rerunning ingestion. The dashboard is built from snapshots, so a data refresh requires rebuilding.
 
-A valid lap has a positive recorded lap time, accurate timing, no deletion flag and no pit-in/pit-out timestamp. The fastest option is the fastest remaining lap in the chosen qualifying phase. The Race pace tab prints the included lap numbers and an audit table with an exclusion reason for every other lap.
+Docker Compose is an alternative. Run docker compose up --build, then open port 8000. The container mounts ./cache and imports the default data if the SQLite file is absent. Docker was unavailable during local testing.
 
-Braking is a boolean On/Off channel. The first brake-on sample is the first sampled On row inside the section. If the section begins while the trace is already On, the dashboard reports **Already On at first section sample** and does not compare it as a new onset. A braking-position difference is shown only when both drivers have an observed Off → On transition in the section.
+## Architecture
 
-Race pace is an **observed** view. The green-flag slope needs at least three laps with distinct tyre ages; fuel burn, traffic, weather, strategy and track conditions are not controlled. It is not measured tyre wear or a causal degradation estimate.
+```mermaid
+flowchart TD
+    F[FastF1 timing and position] --> A[Lap audit and interpolation]
+    J[Jolpica results and qualifying] --> H[Join by round and driver]
+    A --> D[(SQLite snapshots)]
+    H --> D
+    D --> M[Chronological model tests]
+    M --> D
+    D --> B[Compressed export]
+    B --> U[React and Plotly dashboard]
+    D --> R[Starlette API]
+    D --> P[(Optional PostgreSQL mirror)]
+    P --> R
+```
 
-## Tests
+The offline build uses React, strict TypeScript, CSS, esbuild and Plotly.js from the Python Plotly package. Python, FastF1, Pandas, NumPy and scikit-learn handle ingestion and analysis. This build uses Starlette directly and SQLite for local writes. The environment had cached packages for these components and blocked new package downloads and TCP listeners. The standalone browser build works without a server, CDN, API key or model service.
 
-Offline unit tests, with external data and model requests blocked:
+### Data contract and API
+
+Migration apex/001.sql creates snapshots with id TEXT PRIMARY KEY, payload TEXT NOT NULL and updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP. Each import replaces one complete JSON document in a transaction. Session keys have the form YEAR-ROUND-TYPE. A session contains drivers, their laps, exclusion reasons, timing, tyre information and optional traces. Each trace contains estimated length in metres followed by arrays of elapsed milliseconds, km/h, throttle percent, brake flag, gear, RPM, DRS flag, X and Y in decimetres. History stores classifications and qualifying positions. Models stores evaluation reports by session. No secrets or raw caches belong in Git.
+
+| GET endpoint | JSON response |
+| --- | --- |
+| /api/snapshots | Available keys and modification timestamps |
+| /api/snapshots/history | Array of weekends and result rows |
+| /api/snapshots/2021-4-R | Full Spanish race session |
+| /api/snapshots/2021-10-Q | British qualifying session |
+| /api/snapshots/models | Evaluation data and held-out predictions |
+
+Missing keys return HTTP 404 with a JSON error. Endpoints are read-only. Keep this unauthenticated development server on loopback. The app embeds the compressed export to avoid fetching all data repeatedly. The API provides separate access for analysis.
+
+For an optional PostgreSQL serving mirror, install requirements-postgres.txt, export APEX_POSTGRES_URL using the format in .env.example, then run python -m apex.postgres to upsert local snapshots before starting the server. The API will read the mirror. Refresh the mirror after later imports. Ingestion and the browser export still use SQLite. This optional path is unverified. Environment settings must be exported by the shell.
+
+## How measurements work
+
+FastF1 inclusion rules reject missing, non-positive, deleted, inaccurate and pit-in/out laps. The overview retains all result entries. A trace also needs overlapping timing and position coverage. Speed is integrated using the trapezoid rule. A common grid of 301 progress fractions aligns differing measured lap lengths to the first driver's estimated distance. Continuous channels use linear interpolation. Switches use the last available sample. Replay advances each lap against its own clock. The hover comparison instead holds distance constant. A positive delta is slower than the reference. Rounded sample positions and normalized distance limit spatial precision. Use the original Streamlit tool for braking-onset measurements.
+
+Race gaps compare session timestamps at the same lap number. Stint slopes regress green-lap time on tyre age with at least five laps. Paired compound observations compare soft and medium runners on the same lap within two laps of tyre age. Multiple pairs can share a car. Traffic, fuel and car quality remain confounders. Pit-lane transit includes travel. Stop-cycle gap changes do not prove causation. The simulator adds a compound offset and linear wear on each stint plus a user-specified loss per stop. The first-stop window holds later stops fixed and allows one second above the minimum.
+
+![Stints and stop-cycle changes](docs/strategy.png)
+
+## Evaluation on the 2021 Spanish race
+
+Train on examples whose target was known before the 70th percentile of crossing times. Test on examples whose predictors were available at or after it. Discard all crossing pairs. Each input uses the last completed green lap, tyre age, lap number, position and compound flags. Scaling is fitted on training data only. Forests use 100 trees, minimum leaf size 8 and seed 42.
+
+| Target | Train / test | Baseline | Linear or logistic | Forest |
+| --- | ---: | ---: | ---: | ---: |
+| Next valid green lap, MAE in s | 671 / 325 | 0.78994 | **0.74184** | 0.77800 |
+| Next five green laps, slope MAE in s/lap | 430 / 218 | 0.29142 | **0.28574** | 0.28848 |
+| Pit next lap, Brier score | 717 / 334 | **0.02350** | 0.17219 | 0.02970 |
+
+Lower is better. Baselines repeat the prior time, assume zero trend or use the training pit frequency. The first two targets condition on valid future same-stint laps, so scores apply only to that subset. The five-lap windows overlap. Only eight held-out laps contained a pit entry. The baseline won for pit probability. The 90th percentile absolute forest errors were 1.914 s and 0.727 s/lap. These are retrospective errors, not calibrated intervals. No cross-race generalization or causal strategy benefit has been established.
+
+## Verification
 
 ```bash
-uv run python tests/run_offline.py
+python -m pytest -q
+python tests/run_offline.py
+F1LAB_OFFLINE=1 python scripts/verify_exercise.py
+F1LAB_OFFLINE=1 python tests/integration_smoke.py
+npm run lint
+npm run build
+npx playwright install chromium
+npm test
 ```
 
-Real-data checks, using FastF1 (internet or a populated cache required):
+SHOTS=1 updates screenshots during the Playwright run. SINGLE_PROCESS=1 enables the restricted macOS test configuration. The 16 legacy unit tests are included in the 21 pytest tests. The real-data test skips without a database. GitHub Actions defines both the original Streamlit checks and the new dashboard workflow. Local results are documented in PROGRESS.md.
 
-```bash
-uv run python scripts/verify_exercise.py
-uv run python tests/integration_smoke.py
-```
+## Limitations and next steps
 
-The full CI smoke test starts the exact README command, waits for Streamlit's health endpoint, runs the AppTest acceptance checks, and confirms a clean shutdown:
+- The scores in the standings are race points only. Sprint points, penalties applied outside classifications and full championship tie-breaks are omitted. Profile non-finishes include exclusions and non-starts.
+- The two cached sessions lacked weather time series and official corner coordinates. The Spanish race has a dry-condition label. Corner markers are estimates from the recorded trajectories. Other sessions use available FastF1 metadata. Position changes can reflect retirements and pit cycles, so there is no asserted overtake count.
+- New telemetry sessions increase the embedded file size. For a larger archive, load traces on demand through a paginated API, add authoritative standings and weather, and validate models by holding out entire races before using forecasts for decisions.
+- The package registry and live upstream services were unreachable during the build. Fresh network imports, PostgreSQL, hosted CI, Docker and live TCP serving require verification on a connected host.
 
-```bash
-uv run python tests/ci_smoke.py
-```
+## Attribution and rights
 
-## Continuous integration
+Independent educational project. No affiliation with Formula 1, the FIA or any team. Data comes from [FastF1](https://github.com/theOehrly/Fast-F1) and [Jolpica](https://github.com/jolpica/jolpica-f1). See the [FIA Barcelona circuit reference](https://www.fia.com/sites/default/files/decision-document/2021%20Spanish%20Grand%20Prix%20-%20Circuit%20Map.pdf) and [race conditions](https://f1dailybrief.com/races/2021/spanish-grand-prix/weather). Source data, marks and dependencies retain their respective rights and terms. This project grants no redistribution rights to underlying race data. The source snapshot had no license file. No new license is granted without the owner's decision.
 
-`.github/workflows/ci.yml` runs a fresh clone into a path containing spaces on Windows and macOS. It records the OS, CPU architecture, Python version and uv version, runs the offline tests with network access blocked, reproduces the 2021 British GP exercise from real data, and starts the app for the acceptance action and clean-shutdown check.
+## Public portfolio deployment
 
-The workflow matrix is:
+The Render Blueprint in `render.yaml` defines an auto-deploying static site. It uses the same interactive build as the offline demo, so there is no always-on API process or database charge. Render will install the pinned dependencies, import the selected historical sessions, evaluate models and publish `dist/site/index.html`. The build requires access to FastF1 and Jolpica. The local cache, intermediate Plotly bundle and raw upstream responses remain outside the repository. The published page includes the processed analytical observations needed for its interactive charts.
 
-- `windows-latest` — Windows x64
-- `macos-15` — macOS arm64 (Apple Silicon)
-- `macos-15-intel` — macOS x86_64 (Intel)
-
-**Mac architectures verified: `arm64` and `x86_64`.** Both ran the full fresh-clone workflow.
-
-## Actual test results
-
-Final code run: <https://github.com/Abram813/f1-telemetry-dashboard/actions/runs/43282659151> (commit `5a571f8`). The final documentation-only commit `e549f9a` also passed the same workflow in run <https://github.com/Abram813/f1-telemetry-dashboard/actions/runs/43283264660>. The local run used a fresh clone at a path containing spaces: `/private/var/folders/.../opencode/F1 Telemetry Dashboard Test`.
-
-| Environment | OS / CPU architecture | Python | uv | Offline tests (network blocked) | Real-data exercise | App start + action + shutdown |
-|---|---|---|---:|---|---|---|
-| Local fresh clone | macOS 26.6.2 / arm64 (Apple M1 Pro) | 3.14.2 | 0.13.7 (Homebrew aarch64) | 16 tests OK (0.367 s) | PASS (`+11.128 m`) | PASS, graceful, exit 0, port closed |
-| `windows-latest` | Windows Server 2025 (10.0.26100) / x64 (AMD64) | 3.14.10 | 0.13.7 (x86_64-pc-windows-msvc) | 16 tests OK (0.668 s) | PASS | PASS, graceful, port closed |
-| `macos-15` | macOS 15.8.2 / arm64 | 3.14.10 | 0.13.7 (aarch64-apple-darwin) | 16 tests OK (0.693 s) | PASS | PASS, graceful, exit 0, port closed |
-| `macos-15-intel` | macOS 15.7.9 / x86_64 (Intel) | 3.14.7 | 0.13.7 (x86_64-apple-darwin) | 16 tests OK (1.921 s) | PASS | PASS, graceful, exit 0, port closed |
-
-Windows reports shutdown code `3221225786` (`STATUS_CONTROL_C_EXIT`) because the harness sends the platform's Ctrl+Break; the Mac jobs exited `0`. Both are expected graceful shutdown signals; the health port was closed in every run.
-
-## Two-minute VS Code walkthrough
-
-1. In VS Code, choose **File → Open Folder** and open this repository. Trust the workspace when prompted.
-2. Open the integrated terminal with **Control+`** (macOS: **Command+`**).
-3. Run `uv venv --python 3.14`, then `uv pip install -r requirements.txt`, then `uv run streamlit run app.py`.
-4. Open <http://127.0.0.1:8501>. The default is the 2021 British GP qualifying demo. Wait for the first FastF1 load.
-5. Confirm the two official times are **1:26.209** (VER) and **1:26.023** (HAM), with Hamilton shown as faster.
-6. Click **Use the 3,700–4,200 m section from the original exercise**. The section table should show minimum speeds of 225.0 and 216.0 km/h, first brake-on samples near 3,905.3 m and 3,916.4 m, and a `+11.1 m` difference.
-7. Drag across the speed chart. Speed, throttle and brake should zoom together. Double-click to reset. Move the distance slider and confirm the measurements change.
-8. Open the **Race pace** tab. Load **2021 → Spanish Grand Prix → Race** to see compound colours, stint lines, tyre-age points and the included/excluded lap audit.
-9. Use **Download selected samples · CSV** and **Download interactive chart · HTML** to export the current section.
-10. Press **Control+C** in the terminal and confirm Streamlit stops without leaving the port open.
+Major tested updates are committed to the GitHub default branch. Render's auto-deploy follows those commits. For an existing Render static site set the branch to `main`, the build command to `bash scripts/render-build.sh`, and the publish directory to `dist/site`. Set the Python and Node versions from the Blueprint. The public demo is independent and non-commercial. API routes and SQL persistence remain available when running the project locally.

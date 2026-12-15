@@ -1,0 +1,9 @@
+.git
+.venv
+.work
+node_modules
+cache
+dist
+.env*
+test-results
+__pycache__

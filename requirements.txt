@@ -6,3 +6,9 @@ numpy==2.5.4
 # Streamlit's transitive dependency. 48.0.1 has a macOS x86_64 wheel for
 # Python 3.14, so the Intel CI runner does not need to build Rust cryptography.
 cryptography==48.0.1
+
+# Apexline dashboard and forward-validation suite
+starlette==1.10.0
+uvicorn==0.54.0
+scikit-learn==1.9.1
+pytest==9.2.0
