@@ -2,31 +2,46 @@ const {test,expect}=require('@playwright/test')
 const {pathToFileURL}=require('node:url')
 const {resolve}=require('node:path')
 const fs=require('node:fs')
-const {gunzipSync}=require('node:zlib')
+const {gunzipSync,gzipSync}=require('node:zlib')
 const manifest=()=>JSON.parse(gunzipSync(Buffer.from(fs.readFileSync('dist/manifest.txt','utf8'),'base64')).toString())
 const sessionId=s=>[s.year,s.rnd,s.kind].join('-')
 const url=pathToFileURL(resolve('dist/index.html')).href
 // Deterministic archive responses exercise client behaviour without live APIs.
-async function mockArchive(p, offline = false) {
+// Timing-only snapshots retain their real recorded lap times in these fixtures.
+async function mockArchive(p, {offline=false, catalog=manifest(),
+  readAsset=asset=>JSON.parse(gunzipSync(fs.readFileSync('dist/site/'+asset))),
+  traceOffset=()=>0}={}) {
+  const sources=new Map()
   await p.route('https://api.openf1.org/**', route => route.fulfill({status:503}))
   await p.route('https://raw.githubusercontent.com/TracingInsights-Archive/**', async route=>{
     if(offline)return route.fulfill({status:503})
-    const parts=decodeURIComponent(new URL(route.request().url()).pathname).split('/')
-    const code=parts.at(-2), file=parts.at(-1)
-    const repeat=v=>Array(15).fill(v), numbers=Array.from({length:15},(_,i)=>i+1)
-    if(file==='laptimes.json')return route.fulfill({json:{lap:numbers,time:repeat(80),drv:repeat(code),compound:repeat('MEDIUM'),stint:repeat(1),life:numbers,pos:repeat(1),status:repeat('1'),iacc:repeat(true),sesT:numbers.map(v=>v*80+300),s1:repeat(26),s2:repeat(27),s3:repeat(27)}})
-    const time=Array.from({length:321},(_,i)=>i/4)
-    const values=v=>time.map(()=>v)
-    // Use the actual chosen lap duration when the base bulk snapshot has timing.
-    const n=Number(file.split('_')[0])
-    const catalog=manifest()
-    const year=Number(parts[1]), event=parts[3]
-    const session=catalog.sessions.find(s=>s.year===year&&s.name===event&&s.kind==='R')
+    // Leading slash must not shift the year and event indices.
+    const parts=new URL(route.request().url()).pathname.split('/').filter(Boolean).map(decodeURIComponent)
+    const [owner,year,branch,event,kind,code,file]=parts
+    if(owner!=='TracingInsights-Archive'||branch!=='main'||kind!=='Race')return route.fulfill({status:404})
+    if(code==='corners.json')return route.fulfill({json:{CornerNumber:[1,2],Distance:[250,750]}})
+    const session=catalog.sessions.find(s=>s.year===Number(year)&&s.name===event&&s.kind==='R')
     const asset=session&&catalog.sessionAssets[sessionId(session)]
-    const source=asset&&JSON.parse(gunzipSync(fs.readFileSync('dist/site/'+asset)))
-    const duration=source?.drivers.find(d=>d.code===code)?.laps.find(l=>l.n===n)?.time||80
-    const clock=time.map(v=>v*duration/80)
-    return route.fulfill({json:{tel:{time:clock,distance:time.map(v=>v*55),speed:values(198),throttle:values(100),brake:values(0),gear:values(6),rpm:values(11000),drs:values(0),x:time.map(v=>Math.sin(v/80*Math.PI*2)*1000),y:time.map(v=>Math.cos(v/80*Math.PI*2)*1000)}}})
+    if(asset&&!sources.has(asset))sources.set(asset,readAsset(asset))
+    const source=sources.get(asset)
+    const recorded=source?.drivers.find(d=>d.code===code)?.laps.filter(l=>Number.isFinite(l.time)&&l.time>0)||[]
+    const laps=recorded.length?recorded:Array.from({length:15},(_,i)=>({n:i+1,time:80,end:(i+1)*80+300,p:1}))
+    if(file==='laptimes.json')return route.fulfill({json:{
+      lap:laps.map(l=>l.n),time:laps.map(l=>l.time),drv:laps.map(()=>code),
+      compound:laps.map(()=> 'MEDIUM'),stint:laps.map(()=>1),life:laps.map((_,i)=>i+1),
+      pos:laps.map(l=>l.p??1),status:laps.map(()=> '1'),iacc:laps.map(()=>true),
+      sesT:laps.map(l=>l.end??null),s1:laps.map(l=>l.time*.325),s2:laps.map(l=>l.time*.3375),s3:laps.map(l=>l.time*.3375)}})
+    if(!/^\d+_tel\.json$/.test(file||''))return route.fulfill({status:404})
+    const n=Number(file.split('_')[0])
+    const lap=laps.find(l=>l.n===n)
+    if(!lap)return route.fulfill({status:404})
+    const duration=lap.time+traceOffset({year:Number(year),event,code,n})
+    const count=Math.max(321,Math.ceil(duration*4)+1)
+    const clock=Array.from({length:count},(_,i)=>duration*i/(count-1))
+    const values=v=>clock.map(()=>v)
+    return route.fulfill({json:{tel:{time:clock,distance:clock.map(v=>v/duration*4400),
+      speed:values(198),throttle:values(100),brake:values(0),gear:values(6),rpm:values(11000),drs:values(0),
+      x:clock.map(v=>Math.sin(v/duration*Math.PI*2)*1000),y:clock.map(v=>Math.cos(v/duration*Math.PI*2)*1000)}}})
   })
 }
 test('Explore historical sessions, controls, models and mobile display', async({page:p})=>{
@@ -180,11 +195,54 @@ test('Missing archive trace leaves timing and retry available',async({page:p})=>
   const catalog=manifest()
   const race=catalog.history.find(r=>r.year===2022&&!catalog.sessions.some(s=>s.year===r.year&&s.rnd===r.rnd&&s.hasTelemetry))
   test.skip(!race,'No race without bundled telemetry')
-  await mockArchive(p,true)
+  await mockArchive(p,{offline:true})
   await p.goto(url+'#event='+race.year+'-'+race.rnd+'-R&page=Telemetry')
   await expect(p.getByRole('heading',{name:'Lap telemetry coverage'})).toBeVisible()
   await expect(p.getByRole('button',{name:'Retry archive'})).toBeVisible()
   await expect(p.getByLabel('Driver 1')).toBeVisible()
   await p.locator('aside').getByRole('button',{name:'Overview',exact:true}).click()
   await expect(p.getByRole('heading',{name:'Classification'})).toBeVisible()
+})
+
+// This fixture is deliberately independent of the imported cache. Even a
+// fresh build with only results must exercise the real timing-only code path.
+test('Hosted timing-only laps use their recorded clocks and retry invalid traces',async({page:p})=>{
+  const race=manifest().history.find(r=>r.year===2022&&r.name==='Spanish Grand Prix')
+  expect(race).toBeTruthy()
+  const drivers=race.rows.map(row=>({code:row.code,name:row.name,team:row.team,color:'999999',position:row.p,
+    laps:[[2,96.25],[8,84.5],[42,73.25]].map(([n,time])=>({n,time,end:n*100,compound:'UNKNOWN',age:null,stint:null,status:'',pit:null,out:null,p:row.p,sectors:[null,null,null],reason:'',tr:null}))}))
+  const session={year:race.year,rnd:race.rnd,name:race.name,kind:'R',source:'RaceData',archive:true,drivers,weather:null,corners:[]}
+  const id=sessionId(session), asset='sessions/'+id+'-test.bin'
+  const catalog={sessions:[{...session,drivers:[],hasTelemetry:false}],history:[race],models:{},sessionAssets:{[id]:asset}}
+  const packed=gzipSync(JSON.stringify(catalog)).toString('base64')
+  const html=fs.readFileSync('dist/site/index.html','utf8').replace(/window\.packed="[^"]+"/, 'window.packed="'+packed+'"')
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  let invalidOnce=true
+  await mockArchive(p,{catalog,readAsset:()=>session,traceOffset:({code,n})=>{
+    if(code===drivers[0].code&&n===8&&invalidOnce){invalidOnce=false;return 4}
+    return 0
+  }})
+  await p.route('https://apexline.test/**',route=>{
+    const path=new URL(route.request().url()).pathname
+    if(path==='/')return route.fulfill({body:html,contentType:'text/html'})
+    if(path==='/'+asset)return route.fulfill({body:gzipSync(JSON.stringify(session)),contentType:'application/octet-stream'})
+    return route.fulfill({status:404})
+  })
+  const lap=p.getByLabel('Lap '+drivers[0].code,{exact:true})
+  const summary=p.locator('section').filter({has:p.getByRole('heading',{name:'Lap summary',exact:true})})
+  await p.goto('https://apexline.test/#event='+id+'&page=Telemetry')
+  await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
+  await expect(summary.locator('tbody tr')).toHaveCount(2)
+  await expect(summary.locator('tbody tr').first()).toContainText('1:13.250')
+  await lap.selectOption('2')
+  await expect(summary.locator('tbody tr').first()).toContainText('1:36.250')
+  await lap.selectOption('8')
+  await expect(p.getByText('trace unavailable for lap 8',{exact:false})).toBeVisible()
+  await expect(summary.locator('tbody tr')).toHaveCount(1)
+  await expect(p.locator('section').filter({has:p.getByRole('heading',{name:'Recorded lap timing'})})).toContainText('1:24.500')
+  await p.getByRole('button',{name:'Retry archive'}).click()
+  await expect(summary.locator('tbody tr')).toHaveCount(2)
+  await expect(summary.locator('tbody tr').first()).toContainText('1:24.500')
+  expect(errors).toEqual([])
 })

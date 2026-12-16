@@ -70,8 +70,15 @@ export function mergeLaps(raw: Columns, d: Driver, archiveClock: boolean): Drive
 }
 
 export async function archiveLaps(s: Session, d: Driver): Promise<Driver> {
-    try { return mergeLaps(await json(base(s, d) + '/laptimes.json') as Columns, d, s.source === 'Results + archive'); }
-    catch (error) { if (s.year < 2023) throw error; return openLaps(s,d); }
+    const url = base(s, d) + '/laptimes.json';
+    try { return mergeLaps(await json(url) as Columns, d, s.source === 'Results + archive'); }
+    catch (error) {
+        // A successful download can still contain invalid data. Allow retry
+        // to fetch a fresh copy rather than reusing the rejected response.
+        cache.delete(url);
+        if (s.year < 2023) throw error;
+        return openLaps(s,d);
+    }
 }
 
 export function resampleTrace(raw: {tel?: Columns}, duration: number): Trace {
@@ -105,8 +112,13 @@ export function resampleTrace(raw: {tel?: Columns}, duration: number): Trace {
 
 export type ArchiveTrace = { trace: Trace; source: string };
 export async function archiveTrace(s: Session, d: Driver, lap: Lap): Promise<ArchiveTrace> {
-    try { return { trace: resampleTrace(await json(base(s, d) + '/' + lap.n + '_tel.json') as {tel?: Columns}, lap.time), source: 'TracingInsights archive' }; }
-    catch (error) { if (s.year < 2023) throw error; return {trace: await openTrace(s,d,lap), source: 'OpenF1 (approximate lap clock)'}; }
+    const url = base(s, d) + '/' + lap.n + '_tel.json';
+    try { return { trace: resampleTrace(await json(url) as {tel?: Columns}, lap.time), source: 'TracingInsights archive' }; }
+    catch (error) {
+        cache.delete(url); // Invalid lap clocks must not poison retries.
+        if (s.year < 2023) throw error;
+        return {trace: await openTrace(s,d,lap), source: 'OpenF1 (approximate lap clock)'};
+    }
 }
 
 // OpenF1 is an independent historical API (2023+). Use it only after the
