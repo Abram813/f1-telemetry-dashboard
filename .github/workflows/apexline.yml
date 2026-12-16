@@ -25,7 +25,8 @@ jobs:
           restore-keys: |
             apexline-historical-v3-
             apexline-historical-v2
-      - run: python -m apex.ingest
+      - run: python -m apex.ingest --history-only
+      - run: python -m apex.archive --allow-unavailable
       - run: python -m apex.models
       - run: npm run build && python -m pytest -q
       - run: npx playwright install --with-deps chromium

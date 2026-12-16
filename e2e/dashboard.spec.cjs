@@ -6,10 +6,34 @@ const {gunzipSync}=require('node:zlib')
 const manifest=()=>JSON.parse(gunzipSync(Buffer.from(fs.readFileSync('dist/manifest.txt','utf8'),'base64')).toString())
 const sessionId=s=>[s.year,s.rnd,s.kind].join('-')
 const url=pathToFileURL(resolve('dist/index.html')).href
+// Deterministic archive responses exercise client behaviour without live APIs.
+async function mockArchive(p, offline = false) {
+  await p.route('https://api.openf1.org/**', route => route.fulfill({status:503}))
+  await p.route('https://raw.githubusercontent.com/TracingInsights-Archive/**', async route=>{
+    if(offline)return route.fulfill({status:503})
+    const parts=decodeURIComponent(new URL(route.request().url()).pathname).split('/')
+    const code=parts.at(-2), file=parts.at(-1)
+    const repeat=v=>Array(15).fill(v), numbers=Array.from({length:15},(_,i)=>i+1)
+    if(file==='laptimes.json')return route.fulfill({json:{lap:numbers,time:repeat(80),drv:repeat(code),compound:repeat('MEDIUM'),stint:repeat(1),life:numbers,pos:repeat(1),status:repeat('1'),iacc:repeat(true),sesT:numbers.map(v=>v*80+300),s1:repeat(26),s2:repeat(27),s3:repeat(27)}})
+    const time=Array.from({length:321},(_,i)=>i/4)
+    const values=v=>time.map(()=>v)
+    // Use the actual chosen lap duration when the base bulk snapshot has timing.
+    const n=Number(file.split('_')[0])
+    const catalog=manifest()
+    const year=Number(parts[1]), event=parts[3]
+    const session=catalog.sessions.find(s=>s.year===year&&s.name===event&&s.kind==='R')
+    const asset=session&&catalog.sessionAssets[sessionId(session)]
+    const source=asset&&JSON.parse(gunzipSync(fs.readFileSync('dist/site/'+asset)))
+    const duration=source?.drivers.find(d=>d.code===code)?.laps.find(l=>l.n===n)?.time||80
+    const clock=time.map(v=>v*duration/80)
+    return route.fulfill({json:{tel:{time:clock,distance:time.map(v=>v*55),speed:values(198),throttle:values(100),brake:values(0),gear:values(6),rpm:values(11000),drs:values(0),x:time.map(v=>Math.sin(v/80*Math.PI*2)*1000),y:time.map(v=>Math.cos(v/80*Math.PI*2)*1000)}}})
+  })
+}
 test('Explore historical sessions, controls, models and mobile display', async({page:p})=>{
   const catalog=manifest()
-  test.skip(!['2021-4-R','2021-10-Q'].every(id=>id in catalog.sessionAssets),'The exact 2021 reference sessions are unavailable; generic hosted coverage test still runs.')
+  test.skip(!['2021-4-R','2021-10-Q'].every(id=>catalog.sessions.some(s=>sessionId(s)===id&&s.hasTelemetry)),'The exact 2021 reference sessions are unavailable; generic hosted coverage test still runs.')
   const errors=[]
+  await mockArchive(p)
   p.on('pageerror',err=>errors.push(err.message))
   const click=name=>p.getByRole('button',{name,exact:true}).click()
   const select=(name,value)=>p.getByLabel(name,{exact:true}).selectOption(value)
@@ -81,11 +105,12 @@ test('Explore historical sessions, controls, models and mobile display', async({
   await expect(p.locator('h1')).toHaveText('Profiles')
   await expect(p.getByLabel('Season history')).toHaveValue('2024')
   await go('Overview')
-  const archivedRound=catalog.history.find(r=>r.year===2024&&!catalog.sessions.some(s=>s.year===r.year&&s.rnd===r.rnd)).rnd
+  const archivedRound=catalog.history.find(r=>r.year===2024).rnd
   await select('Grand Prix',String(archivedRound))
-  await expect(p.locator('.callout')).toContainText('Results archive')
+  await expect(p.getByRole('heading',{name:'Classification'})).toBeVisible()
   await select('Season','2021')
   await select('Grand Prix','10')
+  await select('Session','2021-10-Q')
   await expect(p.locator('h1')).toHaveText('British Grand Prix')
   await expect(p.locator('.picks')).toContainText('1:26.023')
   await p.setViewportSize({width:390,height:844})
@@ -98,11 +123,12 @@ test('Explore historical sessions, controls, models and mobile display', async({
 })
 
 
-test('Hosted season switching loads real sessions and keeps every workspace visible', async ({page:p})=>{
+test('Hosted season switching, on-demand telemetry and all race workspaces', async ({page:p})=>{
   test.setTimeout(120000)
   const errors=[], requested=[]
   let failOnce=true
   p.on('pageerror',err=>errors.push(err.message))
+  await mockArchive(p)
   await p.route('https://apexline.test/**',async route=>{
     const path=new URL(route.request().url()).pathname
     if(path==='/')return route.fulfill({path:resolve('dist/site/index.html'),contentType:'text/html'})
@@ -114,83 +140,51 @@ test('Hosted season switching loads real sessions and keeps every workspace visi
   const select=(name,value)=>p.getByLabel(name,{exact:true}).selectOption(value)
   const go=name=>p.locator('aside').getByRole('button',{name,exact:true}).click()
   const tabs=['Overview','Telemetry','Race analysis','Strategy','Models','Profiles']
-  const assertTabs=async()=>{for(const tab of tabs)await expect(p.locator('aside').getByRole('button',{name:tab,exact:true})).toBeVisible()}
   await p.goto('https://apexline.test/')
-  await expect(p.getByText('Session could not load')).toBeVisible()
-  await p.getByRole('button',{name:'Retry session'}).click()
-  await expect(p.locator('.map line')).toHaveCount(300)
-  await assertTabs()
-  await go('Telemetry')
-  await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
   const catalog=manifest()
-  const years=[...new Set(catalog.history.map(r=>r.year))].sort()
-  expect(catalog.sessions.some(s=>s.kind==='R')).toBe(true)
-  for(const year of years){
+  if(catalog.sessions.length){
+    await expect(p.getByText('Session could not load')).toBeVisible()
+    await p.getByRole('button',{name:'Retry session'}).click()
+  }
+  await expect(p.getByRole('heading',{name:'Classification'})).toBeVisible()
+  for(const year of [...new Set(catalog.history.map(r=>r.year))].sort()){
     await select('Season',String(year))
-    await expect(p.locator('h1')).toHaveText('Telemetry')
-    await assertTabs()
-    const raceSessions=catalog.sessions.filter(s=>s.year===year&&s.kind==='R')
-    const telemetrySessions=catalog.sessions.filter(s=>s.year===year)
-    if(raceSessions.length){
-      // Preferred race or a real fallback; verify the selected round is available.
-      const selectedRound=Number(await p.getByLabel('Grand Prix').inputValue())
-      const race=raceSessions.find(s=>s.rnd===selectedRound)
-      if(!race){
-        await select('Grand Prix',String(raceSessions[0].rnd))
-        await select('Session',sessionId(raceSessions[0]))
-      }
-      const selected=race||raceSessions[0]
-      await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
-      expect(requested.some(path=>path.includes('/'+sessionId(selected)+'-'))).toBe(true)
-      await go('Race analysis')
-      await expect(p.getByRole('heading',{name:'Race progression'})).toBeVisible()
-      await go('Strategy')
-      await expect(p.getByRole('heading',{name:'Stint history'})).toBeVisible()
-      await go('Models')
-      if(catalog.models[sessionId(selected)]?.length){
-        await expect(p.getByRole('heading',{name:'Forward validation'})).toBeVisible()
-      }else{
-        await expect(p.getByText('Insufficient race data')).toBeVisible()
-      }
-    }else if(telemetrySessions.length){
-      await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
-    }else{
-      await expect(p.getByText('Telemetry · Data unavailable')).toBeVisible()
-    }
-    // Every season must still offer results-only archive, classification,
-    // profiles and clear missing-data states.
-    const archived=catalog.history.find(r=>r.year===year&&!telemetrySessions.some(s=>s.rnd===r.rnd))
-    expect(archived).toBeTruthy()
-    await go('Overview')
-    await select('Grand Prix',String(archived.rnd))
-    await expect(p.locator('.callout')).toContainText('Results archive')
+    const race=catalog.history.find(r=>r.year===year&&r.name==='Spanish Grand Prix')||catalog.history.find(r=>r.year===year)
+    await select('Grand Prix',String(race.rnd))
+    await expect(p.locator('h1')).toHaveText(race.name)
+    for(const tab of tabs)await expect(p.locator('aside').getByRole('button',{name:tab,exact:true})).toBeVisible()
     await go('Telemetry')
-    await expect(p.getByText('Telemetry · Data unavailable')).toBeVisible()
-    await assertTabs()
+    await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
+    await expect(p.getByLabel('Driver 1')).toBeVisible()
+    const options=await p.getByLabel('Driver 1').locator('option').allTextContents()
+    expect(options.length).toBeGreaterThan(5)
     await go('Race analysis')
-    await expect(p.getByRole('heading',{name:'Grid to finish'})).toBeVisible()
+    await expect(p.getByRole('heading',{name:'Race progression'})).toBeVisible()
     await go('Strategy')
-    await expect(p.getByText('Strategy · Data unavailable')).toBeVisible()
+    await expect(p.getByRole('heading',{name:'Stint history'})).toBeVisible()
     await go('Models')
-    await expect(p.getByText('Models · Data unavailable')).toBeVisible()
+    const models=catalog.models[year+'-'+race.rnd+'-R']
+    if(models?.length){
+      await expect(p.getByRole('heading',{name:/^(Forward|Cross-race) validation$/})).toBeVisible()
+    }else{
+      await expect(p.getByText('Insufficient race data')).toBeVisible()
+    }
     await go('Profiles')
     await expect(p.getByLabel('Season history')).toHaveValue(String(year))
-    await go('Telemetry')
-    if(telemetrySessions.length){
-      await p.getByRole('button',{name:/^Open .+ · /}).click()
-      await expect(p.getByRole('heading',{name:'Telemetry channels'})).toBeVisible()
-    }
-  }
-  // A qualifying session is not a race: preserve navigation, explain the limit.
-  const qualifying=catalog.sessions.find(s=>s.kind==='Q')
-  if(qualifying){
-    await select('Season',String(qualifying.year))
-    await select('Grand Prix',String(qualifying.rnd))
-    await select('Session',sessionId(qualifying))
-    await expect(p.locator('.map line')).toHaveCount(300)
-    await go('Strategy')
-    await expect(p.getByText('Strategy · Data unavailable')).toBeVisible()
-    await assertTabs()
+    await go('Overview')
   }
   expect(errors).toEqual([])
+})
+
+test('Missing archive trace leaves timing and retry available',async({page:p})=>{
+  const catalog=manifest()
+  const race=catalog.history.find(r=>r.year===2022&&!catalog.sessions.some(s=>s.year===r.year&&s.rnd===r.rnd&&s.hasTelemetry))
+  test.skip(!race,'No race without bundled telemetry')
+  await mockArchive(p,true)
+  await p.goto(url+'#event='+race.year+'-'+race.rnd+'-R&page=Telemetry')
+  await expect(p.getByRole('heading',{name:'Lap telemetry coverage'})).toBeVisible()
+  await expect(p.getByRole('button',{name:'Retry archive'})).toBeVisible()
+  await expect(p.getByLabel('Driver 1')).toBeVisible()
+  await p.locator('aside').getByRole('button',{name:'Overview',exact:true}).click()
+  await expect(p.getByRole('heading',{name:'Classification'})).toBeVisible()
 })

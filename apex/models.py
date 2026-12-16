@@ -6,6 +6,7 @@ from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import mean_absolute_error, brier_score_loss
 from sklearn.pipeline import make_pipeline
+from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 from apex.ingest import save, DB
 
@@ -41,7 +42,10 @@ def examples(drivers):
 
 def evaluate(drivers):
     report = []
-    cutoff = np.percentile([l['end'] for d in drivers for l in d['laps'] if l['end']],70)
+    ends = [l['end'] for d in drivers for l in d['laps'] if l['end']]
+    if not ends:
+        return report
+    cutoff = np.percentile(ends,70)
     for title, samples in examples(drivers).items():
         if len(samples)<100:
             continue
@@ -72,7 +76,50 @@ def evaluate(drivers):
     return report
 
 
+CROSS_FEATURES = ["Previous lap time", "Race lap", "Position", "Previous pit entry"]
+
+
+def cross_race(sessions):
+    """Predict next recorded lap using whole-race grouped holdouts.
+
+    No target-time features or same-race training examples. This retrospective
+    experiment uses other races (including later seasons), not a live forecast.
+    """
+    features, targets, groups = [], [], []
+    for key, session in sessions.items():
+        for d in session["drivers"]:
+            for a, b in zip(d["laps"], d["laps"][1:]):
+                if b["n"] != a["n"] + 1 or not a["time"] or not b["time"] or not a["p"]:
+                    continue
+                if min(a["time"], b["time"]) <= 0:
+                    continue
+                features.append([a["time"], a["n"], a["p"], int(bool(a.get("pit") or a.get("pitStop")))])
+                targets.append(b["time"])
+                groups.append(key)
+    if len(set(groups)) < 2 or len(targets) < 100:
+        return {}
+    x, y, g = np.asarray(features), np.asarray(targets), np.asarray(groups)
+    result = {}
+    for train, test in GroupKFold(n_splits=min(5, len(set(groups)))).split(x, y, g):
+        linear = LinearRegression().fit(x[train], y[train])
+        forest = RandomForestRegressor(n_estimators=40, max_depth=10, min_samples_leaf=10,
+                                       n_jobs=2, random_state=42).fit(x[train], y[train])
+        estimate = [x[test, 0], linear.predict(x[test]), forest.predict(x[test])]
+        for key in np.unique(g[test]):
+            mask = g[test] == key
+            actual = y[test][mask]
+            predicted = estimate[-1][mask]
+            result[key] = dict(title="Next recorded lap (cross-race)", validation="grouped-race",
+                train=len(train), test=len(actual),
+                scores=[round(mean_absolute_error(actual, e[mask]), 5) for e in estimate],
+                importance=dict(zip(CROSS_FEATURES, forest.feature_importances_.round(4).tolist())),
+                events=None, p90=round(np.percentile(abs(actual-predicted), 90), 3),
+                actual=actual.tolist(), predicted=predicted.tolist())
+    return result
+
+
 if __name__ == '__main__':
     with sqlite3.connect(DB) as db:
-        sessions = db.execute("SELECT id,payload FROM snapshots WHERE id LIKE '%-R'").fetchall()
-    save('models',{k:evaluate(json.loads(v)['drivers']) for k,v in sessions})
+        sessions = {k: json.loads(v) for k,v in db.execute("SELECT id,payload FROM snapshots WHERE id LIKE '%-R'")}
+    cross = cross_race(sessions)
+    save('models', {k: evaluate(s['drivers']) + ([cross[k]] if k in cross else []) for k,s in sessions.items()})

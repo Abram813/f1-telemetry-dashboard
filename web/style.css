@@ -483,3 +483,5 @@ nav select { flex: 0 1 auto; min-width: 0; }
 @media (max-width: 700px) {
   nav select { max-width: 46%; }
 }
+
+.note a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

@@ -34,7 +34,7 @@ def pack():
         filename = f"{key}-{hashlib.sha256(binary).hexdigest()[:12]}.bin"
         (assets/filename).write_bytes(binary)
         urls[key] = 'sessions/' + filename
-        catalog.append({**s, 'drivers': []})
+        catalog.append({**s, 'drivers': [], 'hasTelemetry': any(l.get('tr') for d in s['drivers'] for l in d['laps'])})
     manifest = {**payload, 'sessions': catalog, 'sessionAssets': urls}
     (dest/'manifest.txt').write_bytes(base64.b64encode(compress(manifest)))
     for asset in assets.glob('*.bin'):

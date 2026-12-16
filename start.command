@@ -2,7 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 if [[ ! -f dist/index.html ]]; then
-  .venv/bin/python -m apex.ingest
+  .venv/bin/python -m apex.ingest --history-only
+  .venv/bin/python -m apex.archive --allow-unavailable
   .venv/bin/python -m apex.models
   npm run build
 fi

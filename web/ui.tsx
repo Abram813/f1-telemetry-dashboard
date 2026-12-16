@@ -56,6 +56,8 @@ type ChartProps = {
 export function Chart({ lines, labels, reverse, unit = 'Lap', seek, cursor, bands = [] }: ChartProps) {
     const ref = useRef<HTMLDivElement>(null), cb = useRef(seek);
     cb.current = seek;
+    const plotQueue = useRef<Promise<void>>(Promise.resolve());
+    const [plotError, setPlotError] = useState(false);
     const n = labels.length;
     const [range, setRange] = useState([0, 1]);
     const marker = cursor == null ? null : (cursor - range[0]) / (range[1] - range[0]);
@@ -73,9 +75,13 @@ export function Chart({ lines, labels, reverse, unit = 'Lap', seek, cursor, band
         labels.forEach((text, i) => layout['yaxis' + (i ? i + 1 : '')] = { ...axis, title: { text, font: { size: 11 } }, domain: [1 - (i + 1) / n + .025, 1 - i / n - .025], dtick: text === 'Position' ? 1 : undefined, autorange: reverse ? 'reversed' : true });
         const data = lines.map(l => ({ name: l.name, x: l.x, y: l.y, yaxis: 'y' + (l.axis || ''), type: 'scatter', mode: l.dots ? 'markers' : 'lines', marker: { color: l.color, size: 5 }, line: { color: l.color, width: 1.8, shape: l.step ? 'hv' : 'linear' } }));
         let active = true;
-        Plotly.react(el, data, layout, { displaylogo: false, responsive: true, scrollZoom: false, displayModeBar: false }).then(() => {
-            if (!active)
-                return;
+        // Serialize asynchronous Plotly draws and purges. Archive traces may
+        // arrive back-to-back; removing a plot during its draw corrupts it.
+        plotQueue.current = plotQueue.current.then(async () => {
+            if (!active) return;
+            await Plotly.react(el, data, layout, { displaylogo: false, responsive: true, scrollZoom: false, displayModeBar: false });
+            if (!active) return;
+            setPlotError(false);
             setRange([0, 1]);
             const xmax = lines[0]?.x.at(-1) ?? 1;
             (el as any).on('plotly_relayout', (r: Record<string, number>) => {
@@ -85,8 +91,8 @@ export function Chart({ lines, labels, reverse, unit = 'Lap', seek, cursor, band
                     setRange([r['xaxis.range[0]'] / xmax, r['xaxis.range[1]'] / xmax]);
             });
             el.on('plotly_hover', v => cb.current?.(v.points[0].x));
-        });
-        return () => { active = false; Plotly.purge(el); };
+        }).catch(() => { if (active) setPlotError(true); });
+        return () => { active = false; plotQueue.current = plotQueue.current.then(() => Plotly.purge(el)).catch(() => {}); };
     }, [key]);
     return <div className="plot">
     <div className="tools">
@@ -94,6 +100,7 @@ export function Chart({ lines, labels, reverse, unit = 'Lap', seek, cursor, band
     <button onClick={() => { (window as any).Plotly.relayout(ref.current, { 'xaxis.autorange': true, dragmode: 'zoom' }); }}>Reset zoom</button>
     <button onClick={() => Plotly.downloadImage(ref.current!, { format: 'png', filename: 'apexline', scale: 2 })}>PNG ↓</button>
     </div>
+    {plotError && <p role="status">Chart unavailable. Try changing the selection.</p>}
     <div ref={ref} style={{ height: n === 1 ? 268 : 158 * n + 48 }}/>{marker != null && marker >= 0 && marker <= 1 && <i className="cursor" style={{ left: 'calc(72px + (100% - 94px) * ' + marker + ')' }}/>}</div>;
 }
 const heat = (v: number) => 'hsl(' + Math.min(225, Math.max(0, (325 - v) * .95)) + ',95%,60%)';
@@ -133,7 +140,7 @@ export function Track({ s, picks, time, setTime }: {
             const sign = (x - 320) * Math.cos(angle) + (y - 151) * Math.sin(angle) > 0 ? 1 : -1;
             return <text key={n} x={x + sign * 18 * Math.cos(angle)} y={y + sign * 18 * Math.sin(angle) + 4} textAnchor="middle">{n}</text>;
         })}
- {picks[0].lap.sectors.map((v, k) => { sum += v; const j = k === 2 ? 0 : t[1].findIndex(x => x >= sum * 1000); return j < 0 ? null : <rect key={k} x={pts[j][0] - 4} y={pts[j][1] - 4} width={8} height={8} fill="white" stroke="#151923"><title>{k === 2 ? 'Start / finish' : 'Sector ' + (k + 1)}</title></rect>; })}
+ {picks[0].lap.sectors.map((v, k) => { if (k < 2 && (!v || !picks[0].lap.sectors.slice(0,k+1).every(Number.isFinite))) return null; sum += v || 0; const j = k === 2 ? 0 : t[1].findIndex(x => x >= sum * 1000); return j < 0 ? null : <rect key={k} x={pts[j][0] - 4} y={pts[j][1] - 4} width={8} height={8} fill="white" stroke="#151923"><title>{k === 2 ? 'Start / finish' : 'Sector ' + (k + 1)}</title></rect>; })}
  {picks.map(d => { const [x, y] = path(d.lap.tr)[at(d)]; return <circle key={d.code} cx={x} cy={y} r="7" fill={d.ink} stroke="white" strokeWidth="2"><title>{d.code}</title></circle>; })}
  </svg>
  <div className="scale">{picks[0].code} · L{picks[0].lap.n} {mode === 'Speed' ? <>80 <b /> 325 km/h</> : mode}</div>

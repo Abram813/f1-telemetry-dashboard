@@ -11,11 +11,14 @@ export type Lap = {
     stint: number;
     status: string;
     pit: number | null;
+    pitStop?: boolean;
+    pitDuration?: number | null;
     out: number | null;
     p: number;
     sectors: number[];
     reason: string;
     tr: Trace;
+    traceSource?: string;
 };
 export type Driver = {
     code: string;
@@ -41,6 +44,10 @@ export type Session = {
         rain: boolean;
     } | null;
     corners: number[][];
+    source?: string;
+    archive?: boolean;
+    hasTelemetry?: boolean;
+    raceDistance?: number;
 };
 export type Row = {
     code: string;
@@ -65,6 +72,7 @@ export type Race = {
 };
 export type Model = {
     title: string;
+    validation?: string;
     train: number;
     test: number;
     scores: number[];
@@ -85,7 +93,7 @@ export const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 export const sd = (a: number[]) => Math.sqrt(mean(a.map(x => (x - mean(a)) ** 2)));
 export const fmt = (n: number) => Number.isFinite(n) ? Math.floor(n / 60) + ':' + (n % 60).toFixed(3).padStart(6, '0') : '—';
 export const signed = (n: number) => (n > 0 ? '+' : '') + n.toFixed(3);
-export const valid = (d: Driver) => d.laps.filter(l => l.tr).sort((a, b) => a.time - b.time);
+export const valid = (d: Driver) => d.laps.filter(l => Number.isFinite(l.time) && l.time > 0).sort((a, b) => Number(!!b.tr) - Number(!!a.tr) || Number(!!a.reason) - Number(!!b.reason) || a.time - b.time);
 export const clean = (d: Driver) => d.laps.filter(l => !l.reason && l.status === '1');
 export const ink = (d: Driver) => ({ '0600EF': '#5a86ff', '900000': '#ff535c', '006F62': '#35bd92' }[d.color] || ('#' + (d.color || 'bbbbbb')));
 export const compounds: Record<string, string> = { SOFT: '#ff545f', MEDIUM: '#ffce47', HARD: '#ebeff7', INTERMEDIATE: '#50d889', WET: '#5595ff' };

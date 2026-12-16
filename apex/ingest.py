@@ -155,7 +155,7 @@ def history():
                 code = driver["code"]
                 fl = r.get("FastestLap",{})
                 rows.append(dict(code=code,name=driver["givenName"]+" "+driver["familyName"],
-                                 team=r["Constructor"]["name"],points=float(r["points"]),
+                                 team=r["Constructor"]["name"],number=int(r["number"]),points=float(r["points"]),
                                  p=int(r["position"]),q=q.get(code),grid=int(r["grid"]),
                                  status=r["status"],laps=int(r["laps"]),result=r.get("Time",{}).get("time"),
                                  fastest=fl.get("Time",{}).get("time"),rank=fl.get("rank")))
@@ -291,6 +291,7 @@ def import_featured(*, require_all=False):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--offline',action='store_true')
+    p.add_argument('--history-only',action='store_true', help='Import classification without requiring FastF1 telemetry')
     p.add_argument('--session',nargs=3,action='append',metavar=('YEAR','ROUND','TYPE'))
     p.add_argument('--history',type=int,nargs='*')
     p.add_argument('--require-full-coverage', action='store_true', help='Fail if any default season lacks a telemetry race')
@@ -302,6 +303,8 @@ if __name__ == '__main__':
         for year in args.history if args.history is not None else range(2021,2025):
             download(year)
     save("history",history())
+    if args.history_only:
+        sys.exit(0)
     if args.session or args.offline:
         if args.require_full_coverage:
             p.error('--require-full-coverage applies to the default online import')

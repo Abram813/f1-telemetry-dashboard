@@ -7,17 +7,17 @@ A browser-based workbench for comparing laps, investigating pit cycles and testi
 ## Explore
 
 - Switch between 90 race classifications from 2021–2024. The archive has 1,799 result entries. Driver and team profiles include qualifying, head-to-head results, points progression and finish dispersion.
-- The default online import targets one full race per season (2021–2024), prioritizing the Spanish Grand Prix and trying the British or Hungarian Grand Prix if upstream coverage is unavailable. The 2021 British qualifying session is optional. Changing seasons selects an imported race when available and keeps the current workspace. Event labels distinguish telemetry-enabled sessions from results-only weekends.
-- All race weekends have classification and profiles; results-only race analysis also provides grid-to-finish and recorded fastest-lap tables. Telemetry, stint strategy and trained models require actual lap data, and their tabs explain the missing coverage rather than disappearing.
+- RaceData bulk timing covers the 2021–2024 calendar, joined to Jolpica classifications by year, round and driver. The build reports actual weekend, driver and lap coverage. Existing full FastF1 snapshots take precedence. For any selected race, the browser loads per-driver lap/tyre metadata, car telemetry and corner positions from the TracingInsights archive as needed; OpenF1 is a secondary historical fallback from 2023 onward.
+- All six workspaces stay visible for every race. Recorded timing, position and pit stops remain usable without car telemetry. Missing lap data, tyres, sectors, flags and traces are identified rather than fabricated. Drivers with no recorded laps cannot be replayed.
 - Compare up to four laps on seven synchronized Plotly channels. Switch track layers, scrub the clock, hover a chart, pan or zoom, and export CSV or PNG. The URL fragment remembers the session, page, drivers and lap choices. Share it with someone using the same build.
 - Explore position, pace, same-lap time gaps, safety-car laps and pit timing. Compare observed stint slopes and try a counterfactual stop schedule.
-- Inspect three forward tests with error metrics, feature importance and held-out predictions. The pit model underperforms its baseline.
+- Inspect retrospective cross-race next-lap predictions using whole-race GroupKFold holdouts and three estimators. Cached full FastF1 sessions also provide the original within-race forward tests.
 
 [Walkthrough](PROJECT_WALKTHROUGH.md) · [Interview practice](INTERVIEW_PREP.md) · [Résumé bullets](RESUME_BULLETS.md) · [Verification log](PROGRESS.md)
 
 ## Local start
 
-The generated dist/index.html is standalone. On a Mac with an existing build, open it directly or run ./start.command in this directory and visit [localhost](http://127.0.0.1:8000). Stop the server with Control+C. Local history and builds are excluded from Git.
+The generated dist/index.html embeds imported timing and UI assets; new on-demand archived traces require internet access. On a Mac with an existing build, open it directly or run ./start.command in this directory and visit [localhost](http://127.0.0.1:8000). Stop the server with Control+C. Local history and builds are excluded from Git.
 
 For a fresh checkout use Python 3.14 and Node 24 or later. The first import needs network access. Commands below use macOS or Linux.
 
@@ -26,7 +26,8 @@ python3.14 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 npm ci
-python -m apex.ingest
+python -m apex.ingest --history-only
+python -m apex.archive
 python -m apex.models
 npm run build
 python -m uvicorn apex.server:app --host 127.0.0.1 --port 8000
@@ -42,7 +43,7 @@ python -m apex.models
 npm run build
 ```
 
-Use --history without years to skip remote result refreshes. Jolpica responses are paginated and retried with backoff and Retry-After handling. FastF1 manages its own HTTP cache and limits. The default importer retries known telemetry failures once, tries alternate races in the same season, reuses previously validated snapshots, and prints a season coverage summary. When a season remains unavailable, its race results and profiles still work. A deployment requires at least one actual race with telemetry; use `python -m apex.ingest --require-full-coverage` to demand a race for every season. Explicit `--session` imports fail if that specific session is unavailable instead of silently substituting another. Unexpected code errors are not suppressed. An interrupted first import may require rerunning ingestion. The dashboard is built from snapshots, so a data refresh requires rebuilding.
+Use --history without years to skip remote result refreshes. Jolpica responses are paginated and retried with backoff and Retry-After handling. FastF1 manages its own HTTP cache and limits. The default importer retries known telemetry failures once, tries alternate races in the same season, reuses previously validated snapshots, and prints a season coverage summary. When a season remains unavailable, its race results and profiles still work. The optional legacy featured import requires at least one full FastF1 race; use `python -m apex.ingest --require-full-coverage` to require one race for every season. Render no longer requires this import. Its bulk timing import falls back from the release ZIP to the raw CSVs; if both are unreachable it retains results and on-demand browser timing/telemetry, with models unavailable for races lacking training data. Explicit `--session` imports fail if that specific session is unavailable instead of silently substituting another. Unexpected code errors are not suppressed. An interrupted first import may require rerunning ingestion. The dashboard is built from snapshots, so a data refresh requires rebuilding.
 
 Docker Compose is an alternative. Run docker compose up --build, then open port 8000. The container mounts ./cache and imports the default data if the SQLite file is absent. Docker was unavailable during local testing.
 
@@ -54,16 +55,18 @@ flowchart TD
     J[Jolpica results and qualifying] --> H[Join by round and driver]
     A --> D[(SQLite snapshots)]
     H --> D
-    D --> M[Chronological model tests]
+    T[RaceData lap times / pit stops] --> D
+    D --> M[Whole-race and chronological model tests]
     M --> D
     D --> B[Compressed export]
     B --> U[React and Plotly dashboard]
+    O[TracingInsights archive / OpenF1] --> U
     D --> R[Starlette API]
     D --> P[(Optional PostgreSQL mirror)]
     P --> R
 ```
 
-The offline build uses React, strict TypeScript, CSS, esbuild and Plotly.js from the Python Plotly package. Python, FastF1, Pandas, NumPy and scikit-learn handle ingestion and analysis. This build uses Starlette directly and SQLite for local writes. The environment had cached packages for these components and blocked new package downloads and TCP listeners. The standalone browser build works without a server, CDN, API key or model service.
+The offline build uses React, strict TypeScript, CSS, esbuild and Plotly.js from the Python Plotly package. Python, FastF1, Pandas, NumPy and scikit-learn handle ingestion and analysis. This build uses Starlette directly and SQLite for local writes. The environment had cached packages for these components and blocked new package downloads and TCP listeners. Embedded timing and cached traces work without a server, CDN, API key or model service; unbundled car traces are retrieved directly from public historical sources.
 
 ### Data contract and API
 
@@ -99,7 +102,7 @@ Train on examples whose target was known before the 70th percentile of crossing 
 | Next five green laps, slope MAE in s/lap | 430 / 218 | 0.29142 | **0.28574** | 0.28848 |
 | Pit next lap, Brier score | 717 / 334 | **0.02350** | 0.17219 | 0.02970 |
 
-Lower is better. Baselines repeat the prior time, assume zero trend or use the training pit frequency. The first two targets condition on valid future same-stint laps, so scores apply only to that subset. The five-lap windows overlap. Only eight held-out laps contained a pit entry. The baseline won for pit probability. The 90th percentile absolute forest errors were 1.914 s and 0.727 s/lap. These are retrospective errors, not calibrated intervals. No cross-race generalization or causal strategy benefit has been established.
+Lower is better. Baselines repeat the prior time, assume zero trend or use the training pit frequency. The first two targets condition on valid future same-stint laps, so scores apply only to that subset. The five-lap windows overlap. Only eight held-out laps contained a pit entry. The baseline won for pit probability. The 90th percentile absolute forest errors were 1.914 s and 0.727 s/lap. These are retrospective errors, not calibrated intervals. These original within-race scores do not establish cross-race generalization or causal strategy benefit. The separate grouped-race experiment holds the entire selected race out, trains on other races using only previous lap time, position, lap number and known pit entry, and includes caution and pit laps. Training can include later seasons, so this is retrospective, not a live forecast.
 
 ## Verification
 
@@ -120,15 +123,15 @@ SHOTS=1 updates screenshots during the Playwright run. SINGLE_PROCESS=1 enables 
 
 - The scores in the standings are race points only. Sprint points, penalties applied outside classifications and full championship tie-breaks are omitted. Profile non-finishes include exclusions and non-starts.
 - The two cached sessions lacked weather time series and official corner coordinates. The Spanish race has a dry-condition label. Corner markers are estimates from the recorded trajectories. Other sessions use available FastF1 metadata. Position changes can reflect retirements and pit cycles, so there is no asserted overtake count.
-- The standalone offline HTML grows as sessions are imported. The hosted static site uses compressed, versioned session assets loaded on demand. Future work includes broader telemetry event coverage, authoritative standings and weather, and model validation by holding out entire races.
+- The standalone offline HTML grows as sessions are imported. The hosted static site uses compressed, versioned session assets loaded on demand. All 90 calendar rounds can be selected, but recorded data coverage varies by race, driver and lap. The browser loading new traces requires internet. No guarantee of weather, flag, tyre or trace availability is made. Cross-race models need the bulk timing dataset.
 - The package registry and live upstream services were unreachable during the build. Fresh network imports, PostgreSQL, hosted CI, Docker and live TCP serving require verification on a connected host.
 
 ## Attribution and rights
 
-Independent educational project. No affiliation with Formula 1, the FIA or any team. Data comes from [FastF1](https://github.com/theOehrly/Fast-F1) and [Jolpica](https://github.com/jolpica/jolpica-f1). See the [FIA Barcelona circuit reference](https://www.fia.com/sites/default/files/decision-document/2021%20Spanish%20Grand%20Prix%20-%20Circuit%20Map.pdf) and [race conditions](https://f1dailybrief.com/races/2021/spanish-grand-prix/weather). Source data, marks and dependencies retain their respective rights and terms. This project grants no redistribution rights to underlying race data. The source snapshot had no license file. No new license is granted without the owner's decision.
+Independent educational project. No affiliation with Formula 1, the FIA or any team. Data comes from [FastF1](https://github.com/theOehrly/Fast-F1), [Jolpica](https://github.com/jolpica/jolpica-f1), [TracingInsights RaceData](https://github.com/TracingInsights/RaceData) (Jolpica-derived, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) and [Jolpica terms](https://github.com/jolpica/jolpica-f1/blob/main/TERMS.md)), [TracingInsights Archive](https://github.com/TracingInsights-Archive) and [OpenF1](https://openf1.org/). Imported lap and pit data is transformed and joined for this non-commercial demonstration. The derived RaceData portion retains the source attribution and share-alike license. See the [FIA Barcelona circuit reference](https://www.fia.com/sites/default/files/decision-document/2021%20Spanish%20Grand%20Prix%20-%20Circuit%20Map.pdf) and [race conditions](https://f1dailybrief.com/races/2021/spanish-grand-prix/weather). Source data, marks and dependencies retain their respective rights and terms. This project grants no redistribution rights to underlying race data. The source snapshot had no license file. No new license is granted without the owner's decision.
 
 ## Public portfolio deployment
 
-The Render Blueprint in `render.yaml` defines an auto-deploying static site. It uses the same interactive build as the offline demo, so there is no always-on API process or database charge. Render will install the pinned dependencies, import the selected historical sessions, evaluate models and publish `dist/site/`, including the catalog and compressed telemetry files. The hosted site loads only the selected session, while the offline build embeds the full imported dataset. Fresh builds require access to FastF1 and Jolpica; temporary FastF1 session gaps are handled by retries, same-season fallbacks and reuse of cached successful imports. A partially covered season is labeled results-only, rather than displaying invented telemetry. The local cache, intermediate Plotly bundle and raw upstream responses remain outside the repository. The published page includes the processed analytical observations needed for its interactive charts.
+The Render Blueprint in `render.yaml` defines an auto-deploying static site. It uses the same interactive build as the offline demo, so there is no always-on API process or database charge. Render will install the pinned dependencies, import historical classification and recorded race timing, evaluate models and publish `dist/site/`, including the catalog and compressed telemetry files. The hosted site loads only the selected session, while the offline build embeds the full imported dataset. Fresh builds require access to Jolpica and preferably RaceData. They no longer wait for FastF1 telemetry downloads. The browser retrieves archive telemetry only for selected drivers and laps, uses OpenF1 for supported missing traces, and displays explicit status and retry controls. Missing timing or tyres is never manufactured. The local cache, intermediate Plotly bundle and raw upstream responses remain outside the repository. The published page includes the processed analytical observations needed for its interactive charts.
 
 Major tested updates are committed to the GitHub default branch. Render's auto-deploy follows those commits. For an existing Render static site set the branch to `main`, the build command to `bash scripts/render-build.sh`, and the publish directory to `dist/site`. Set the Python and Node versions from the Blueprint. The public demo is independent and non-commercial. API routes and SQL persistence remain available when running the project locally.
