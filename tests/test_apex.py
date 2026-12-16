@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from apex.ingest import DB, trace
+from apex import ingest
 from apex.models import examples
 
 
@@ -36,6 +37,95 @@ def test_horizon_and_pit_exclusion():
     assert len(samples['Five-lap trend'])==2
     assert samples['Five-lap trend'][0][:2]==[85,510]
     assert samples['Five-lap trend'][0][-1]==pytest.approx(.2)
+
+
+@pytest.fixture
+def isolated_import(monkeypatch, tmp_path):
+    # Use a temporary SQLite archive; fixtures are never included in releases.
+    monkeypatch.setattr(ingest, 'DB', str(tmp_path / 'test.sqlite'))
+    monkeypatch.setattr(ingest.time, 'sleep', lambda _: None)
+    ingest.save('history', [])
+    return ingest
+
+
+def fake_snapshot(candidate):
+    year, rnd, kind = candidate
+    return dict(year=year, rnd=rnd, kind=kind, drivers=[dict(laps=[dict(tr=[1])])])
+
+
+def test_transient_failure_retries_and_saves(isolated_import, monkeypatch):
+    attempts = []
+    candidate = (2023, 7, 'R')
+    def load(*args):
+        attempts.append(args)
+        if len(attempts) == 1:
+            raise ingest.TelemetryUnavailable('temporary missing timing')
+        return fake_snapshot(args)
+    monkeypatch.setattr(ingest, 'session', load)
+    assert ingest.import_session(candidate) == '2023-7-R'
+    assert len(attempts) == 2
+    assert ingest.cached_session(candidate) == fake_snapshot(candidate)
+    # Valid snapshots are reused without making more upstream requests.
+    assert ingest.import_session(candidate, reuse=True) == '2023-7-R'
+    assert len(attempts) == 2
+
+
+def test_season_fallback_and_partial_coverage(isolated_import, monkeypatch):
+    calls = []
+    def load(*args):
+        calls.append(args)
+        year, rnd, _ = args
+        if (year, rnd) == (2023, 7) or year == 2024:
+            raise ingest.TelemetryUnavailable('missing data')
+        return fake_snapshot(args)
+    monkeypatch.setattr(ingest, 'session', load)
+    coverage = ingest.import_featured()
+    assert coverage == {2021:'2021-4-R', 2022:'2022-6-R', 2023:'2023-10-R'}
+    assert calls.count((2023, 7, 'R')) == 2
+    assert calls.count((2023, 10, 'R')) == 1
+    assert len([c for c in calls if c[0] == 2024]) == 6  # bounded
+    assert ingest.cached_session((2023, 7, 'R')) is None
+    assert ingest.cached_session((2023, 10, 'R')) is not None
+    assert ingest.cached_session((2021, 10, 'Q')) is not None
+    with pytest.raises(ingest.TelemetryUnavailable, match=r'missing race telemetry: \[2024\]'):
+        ingest.import_featured(require_all=True)
+
+
+def test_rate_limit_preserves_cached_seasons(isolated_import, monkeypatch):
+    ingest.save('2024-10-R', fake_snapshot((2024, 10, 'R')))
+    calls = []
+    def load(*args):
+        calls.append(args)
+        if args[0] == 2022:
+            raise ingest.fastf1.exceptions.RateLimitExceededError('slow down')
+        return fake_snapshot(args)
+    monkeypatch.setattr(ingest, 'session', load)
+    assert ingest.import_featured() == {2021:'2021-4-R', 2024:'2024-10-R'}
+    assert calls == [(2021, 4, 'R'), (2022, 6, 'R')]
+
+
+def test_no_races_rejects_empty_release(isolated_import, monkeypatch):
+    def unavailable(*args):
+        raise ingest.TelemetryUnavailable('missing data')
+    monkeypatch.setattr(ingest, 'session', unavailable)
+    with pytest.raises(ingest.TelemetryUnavailable, match='refusing an empty release'):
+        ingest.import_featured()
+
+
+def test_missing_schedule_is_retryable(isolated_import, monkeypatch):
+    def unavailable(*args):
+        raise ValueError('Failed to load any schedule data.')
+    monkeypatch.setattr(ingest.fastf1, 'get_session', unavailable)
+    with pytest.raises(ingest.TelemetryUnavailable, match='2023: FastF1 schedule unavailable'):
+        ingest.session(2023, 7, 'R')
+
+
+def test_unexpected_errors_not_silenced(isolated_import, monkeypatch):
+    def defective(*args):
+        raise ValueError('unexpected invalid calculation')
+    monkeypatch.setattr(ingest, 'session', defective)
+    with pytest.raises(ValueError, match='unexpected invalid calculation'):
+        ingest.import_featured()
 
 
 @pytest.mark.skipif(not Path(DB).exists(),reason='ingest first')

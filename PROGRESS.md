@@ -23,3 +23,10 @@ The owner authorized GitHub pushes for major updates and a public Render deploym
 - Default online import: Spanish GP races for 2021–2024 and 2021 British qualifying. The featured race is preferred when switching seasons; other weekends remain results-only until imported. Results-only race analysis reports grid-to-finish changes and recorded fastest laps.
 - Hosted build loads compressed telemetry assets on demand rather than embedding all sessions in the page. Verified the production shell, session fetch/retry, archived data behavior, and season navigation using the existing cached sessions.
 - Existing 21 Python tests, TypeScript/ESLint/build and both Playwright scenarios passed locally (separate single-process browser invocations due to the sandbox). DNS prevents new FastF1 imports and direct GitHub pushes from this environment. Online season coverage is checked by CI after importing the new sessions.
+
+
+## Reliability fix after season-switch release
+
+- GitHub Actions run 49678376114 successfully saved the 2022 Spanish race, then reported no car, position or timing data for the 2023 Spanish race. The failure prevented the 2024 import and the browser checks.
+- Default ingestion now retries expected availability failures, tries the British and Hungarian races in the affected season, retains valid historical snapshots, stops new requests on an explicit rate limit, and logs the actual coverage. At least one race is required for a publishable default build; strict full-year coverage is available as an explicit check.
+- Browser integration tests now exercise every season against the actual imported catalog, including results-only and full-analysis paths. The exact 2021 reference scenario runs whenever both original snapshots are available. Unknown import/code failures still fail verification.

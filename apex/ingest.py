@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
@@ -16,10 +17,28 @@ from f1lab.data import configure_cache, lap_inclusion
 
 ROOT = Path("cache")
 DB = os.getenv("APEX_DB", "cache/apex.db")
-# Same circuit across seasons makes year-to-year comparisons useful.
-FEATURED_SESSIONS = [(2021, 4, 'R'), (2021, 10, 'Q'), (2022, 6, 'R'),
-                     (2023, 7, 'R'), (2024, 10, 'R')]
-LEGACY_SESSIONS = FEATURED_SESSIONS[:2]
+# Prefer the same circuit across seasons; fallbacks are actual rounds from
+# the corresponding calendars (British and Hungarian GPs).
+FEATURED_RACES = {
+    2021: (4, 10, 11),
+    2022: (6, 10, 13),
+    2023: (7, 10, 11),
+    2024: (10, 12, 13),
+}
+LEGACY_SESSIONS = [(2021, 4, 'R'), (2021, 10, 'Q')]
+RETRYABLE = (fastf1.exceptions.DataNotLoadedError,
+             fastf1.exceptions.NoLapDataError,
+             fastf1.exceptions.InvalidSessionError,
+             fastf1.exceptions.ErgastError,
+             requests.exceptions.RequestException)
+
+
+class TelemetryUnavailable(ValueError):
+    """A known upstream data/coverage failure, not an unexpected code error."""
+
+
+def warning(message):
+    print(f"WARNING: {message}", file=sys.stderr, flush=True)
 
 
 def string(value):
@@ -68,7 +87,15 @@ def channels(frame, fields):
 
 
 def session(year, rnd, kind):
-    s = fastf1.get_session(year, rnd, kind)
+    try:
+        s = fastf1.get_session(year, rnd, kind)
+    except ValueError as exc:
+        # FastF1 raises a generic ValueError for a failed schedule fetch.
+        # Limit this translation to its known message; other ValueErrors
+        # are programming/input errors and must keep failing.
+        if str(exc) == "Failed to load any schedule data.":
+            raise TelemetryUnavailable(f"{year}: FastF1 schedule unavailable") from exc
+        raise
     s.load()
     drivers = []
     for d in s.results.itertuples():
@@ -95,7 +122,9 @@ def session(year, rnd, kind):
         drivers.append(dict(code=code, name=string(d.FullName) or code, team=string(d.TeamName), color=string(d.TeamColor),
                             position=number(d.Position), laps=laps))
     if not any(l['tr'] for d in drivers for l in d['laps']):
-        raise ValueError("No valid telemetry. Check cache, timing coverage or network.")
+        raise TelemetryUnavailable(
+            f"{year}-{rnd}-{kind}: no valid telemetry (timing, car or position data missing/incomplete)."
+        )
     try:
         corners = [[r.Number, round(r.Distance)] for r in s.get_circuit_info().corners.itertuples()
                    if pd.notna(r.Distance)]
@@ -172,11 +201,99 @@ def save(key, obj):
     print(key,len(payload),flush=True)
 
 
+def session_key(candidate):
+    return '-'.join(map(str, candidate))
+
+
+def cached_session(candidate):
+    """Only reuse a successfully persisted session, never an empty placeholder."""
+    if not Path(DB).exists():
+        return None
+    with sqlite3.connect(DB) as db:
+        row = db.execute("SELECT payload FROM snapshots WHERE id=?", (session_key(candidate),)).fetchone()
+    if row is None:
+        return None
+    snapshot = json.loads(row[0])
+    if any(lap.get('tr') for d in snapshot['drivers'] for lap in d['laps']):
+        return snapshot
+    return None
+
+
+def import_session(candidate, *, attempts=2, reuse=False):
+    """Retry expected upstream failures. Unexpected code/schema errors still fail."""
+    key = session_key(candidate)
+    if reuse and cached_session(candidate) is not None:
+        print(f"{key}: reusing validated snapshot", flush=True)
+        return key
+    for attempt in range(1, attempts + 1):
+        print(f"Importing {key} (attempt {attempt}/{attempts})", flush=True)
+        try:
+            snapshot = session(*candidate)
+        except (TelemetryUnavailable, *RETRYABLE) as exc:
+            # Explicit HTTP throttling is not a reason to hammer another endpoint.
+            if isinstance(exc, requests.exceptions.HTTPError) and exc.response is not None and exc.response.status_code == 429:
+                raise fastf1.exceptions.RateLimitExceededError("Upstream HTTP 429") from exc
+            warning(f"{key}, attempt {attempt}/{attempts}: {type(exc).__name__}: {exc}")
+            if attempt == attempts:
+                raise TelemetryUnavailable(f"{key}: upstream telemetry unavailable after {attempts} attempt(s)") from exc
+            time.sleep(8 * attempt)
+        else:
+            save(key, snapshot)
+            return key
+
+
+def import_featured(*, require_all=False):
+    """Try one race per season. Keep valid sessions when upstream coverage is incomplete."""
+    coverage = {}
+    limited = False
+    for year, rounds in FEATURED_RACES.items():
+        for rnd in rounds:
+            candidate = (year, rnd, 'R')
+            if limited:
+                if cached_session(candidate) is None:
+                    continue
+                key = session_key(candidate)
+                print(f"{key}: reusing validated snapshot", flush=True)
+            else:
+                try:
+                    key = import_session(candidate, reuse=True)
+                except TelemetryUnavailable:
+                    warning(f"{session_key(candidate)}: trying next race in {year}")
+                    continue
+                except fastf1.exceptions.RateLimitExceededError as exc:
+                    limited = True
+                    warning(f"FastF1 rate limit reached ({exc}); keeping cached sessions only")
+                    if cached_session(candidate) is None:
+                        continue
+                    key = session_key(candidate)
+            coverage[year] = key
+            break
+        if year not in coverage:
+            warning(f"{year}: race telemetry unavailable; retaining race results and profiles")
+
+    # Qualifying is additional coverage. Do not block a race-capable release on it.
+    qualifying = LEGACY_SESSIONS[1]
+    if not limited:
+        try:
+            import_session(qualifying, reuse=True)
+        except (TelemetryUnavailable, fastf1.exceptions.RateLimitExceededError) as exc:
+            warning(f"Optional qualifying session unavailable: {exc}")
+
+    print("Featured race coverage: " + json.dumps(coverage, sort_keys=True), flush=True)
+    if not coverage:
+        raise TelemetryUnavailable("No featured race telemetry could be imported or reused; refusing an empty release.")
+    if require_all and len(coverage) != len(FEATURED_RACES):
+        missing = sorted(set(FEATURED_RACES) - set(coverage))
+        raise TelemetryUnavailable(f"Full season coverage requested; missing race telemetry: {missing}")
+    return coverage
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--offline',action='store_true')
     p.add_argument('--session',nargs=3,action='append',metavar=('YEAR','ROUND','TYPE'))
     p.add_argument('--history',type=int,nargs='*')
+    p.add_argument('--require-full-coverage', action='store_true', help='Fail if any default season lacks a telemetry race')
     args = p.parse_args()
     ROOT.mkdir(exist_ok=True)
     configure_cache()
@@ -185,7 +302,12 @@ if __name__ == '__main__':
         for year in args.history if args.history is not None else range(2021,2025):
             download(year)
     save("history",history())
-    for y,r,k in args.session or (LEGACY_SESSIONS if args.offline else FEATURED_SESSIONS):
-        if int(y)<2018 or k not in ('R','Q','FP1','FP2','FP3','S','SQ'):
-            p.error('Choose 2018 onward and a FastF1 session code')
-        save(f"{y}-{r}-{k}",session(int(y),int(r),k))
+    if args.session or args.offline:
+        if args.require_full_coverage:
+            p.error('--require-full-coverage applies to the default online import')
+        for y, r, k in args.session or LEGACY_SESSIONS:
+            if int(y) < 2018 or k not in ('R','Q','FP1','FP2','FP3','S','SQ'):
+                p.error('Choose 2018 onward and a FastF1 session code')
+            import_session((int(y), int(r), k), attempts=1 if args.offline else 2)
+    else:
+        import_featured(require_all=args.require_full_coverage)
