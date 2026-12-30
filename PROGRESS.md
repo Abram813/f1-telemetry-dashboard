@@ -30,3 +30,11 @@ The owner authorized GitHub pushes for major updates and a public Render deploym
 - GitHub Actions run 49678376114 successfully saved the 2022 Spanish race, then reported no car, position or timing data for the 2023 Spanish race. The failure prevented the 2024 import and the browser checks.
 - Default ingestion now retries expected availability failures, tries the British and Hungarian races in the affected season, retains valid historical snapshots, stops new requests on an explicit rate limit, and logs the actual coverage. At least one race is required for a publishable default build; strict full-year coverage is available as an explicit check.
 - Browser integration tests now exercise every season against the actual imported catalog, including results-only and full-analysis paths. The exact 2021 reference scenario runs whenever both original snapshots are available. Unknown import/code failures still fail verification.
+
+## Race-analysis-desk redesign
+
+- Reviewed and approved scope is documented in [OVERHAUL_PROPOSAL.md](docs/OVERHAUL_PROPOSAL.md). Preserved the React/TypeScript/Plotly static architecture and all six analysis workspaces.
+- Added persistent session controls and link copying, named responsive workspace navigation, explicit per-session data coverage, and a race briefing that leads with recorded race facts.
+- Updated screenshots for overview, race analysis, strategy, and the 390 px mobile viewport.
+- Verification: 29 pytest tests, 16 offline legacy tests, FastF1 braking exercise, original Streamlit integration flows, lint, production build, and all four Playwright cases passed. Browser cases were run separately with the documented single-process flag because the sandbox terminated Chromium when contexts were reused in one invocation. The full combined browser invocation is therefore environment-blocked, while each individual test passes.
+- No live archive refresh, remote deployment, GitHub push, or Render verification has happened for this redesign yet.

@@ -11,6 +11,69 @@ function Icon({ n }: {
     n: number;
 }) { return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={icons[n]}/></svg>; }
 
+type CoverageState = 'recorded' | 'partial' | 'loading' | 'on-demand' | 'not-recorded';
+function CoverageItem({ label, state }: { label: string; state: CoverageState }) {
+    const text = { recorded: 'Recorded', partial: 'Partial', loading: 'Loading', 'on-demand': 'On demand', 'not-recorded': 'Not recorded' }[state];
+    return <li className={'coverage-' + state}><span>{label}</span><b>{text}</b></li>;
+}
+
+function Coverage({ raceAvailable, pending, timingAvailable, canArchive, traceCount, missingTraceCount, archiveErrors, drivers, weatherAvailable }: {
+    raceAvailable: boolean;
+    pending: boolean;
+    timingAvailable: boolean;
+    canArchive: boolean;
+    traceCount: number;
+    missingTraceCount: number;
+    archiveErrors: Record<string, boolean>;
+    drivers: Driver[];
+    weatherAvailable: boolean;
+}) {
+    const anyError = Object.values(archiveErrors).some(Boolean);
+    const tyreAvailable = drivers.some(d => d.laps.some(l => l.compound && l.compound !== 'UNKNOWN'));
+    const timing: CoverageState = timingAvailable ? 'recorded' : pending ? 'loading' : canArchive ? anyError ? 'partial' : 'on-demand' : 'not-recorded';
+    const traces: CoverageState = traceCount && missingTraceCount === 0 ? 'recorded'
+        : traceCount ? anyError ? 'partial' : 'loading'
+            : pending ? 'loading' : canArchive ? anyError ? 'partial' : 'on-demand' : 'not-recorded';
+    const tyres: CoverageState = tyreAvailable ? 'recorded' : pending ? 'loading' : canArchive ? anyError ? 'partial' : 'on-demand' : 'not-recorded';
+    return <section className="coverage" aria-label="Data coverage">
+        <span className="coverage-label">Data coverage</span>
+        <ul>
+            <CoverageItem label="Classification" state={raceAvailable ? 'recorded' : 'not-recorded'}/>
+            <CoverageItem label="Lap timing" state={timing}/>
+            <CoverageItem label="Car traces" state={traces}/>
+            <CoverageItem label="Tyres" state={tyres}/>
+            <CoverageItem label="Weather" state={pending ? 'loading' : weatherAvailable ? 'recorded' : 'not-recorded'}/>
+        </ul>
+        <span className="coverage-note">Archive data loads for the selected event and drivers.</span>
+    </section>;
+}
+
+function WorkspaceNav({ view, change }: { view: string; change: (key: string, value: string) => void }) {
+    return <aside aria-label="Apexline workspace">
+        <button className="logo" aria-label="Apexline home" onClick={() => change('page', 'Overview')}>
+            <svg width="34" height="29" viewBox="0 0 36 29" fill="#ff3846" aria-hidden="true"><path d="M0 26 16 2h8L8 26zm12 0L26 5l10 21h-9l-3-8-5 8z"/></svg><b>APEXLINE</b>
+        </button>
+        <small>Workspaces</small>
+        <div className="workspace-links">{views.map(v => <button key={v} aria-label={v} aria-current={view === v ? 'page' : undefined} className={view === v ? 'active' : ''} title={v} onClick={() => change('page', v)}><Icon n={views.indexOf(v)}/><span>{v}</span></button>)}</div>
+        <footer><b>FastF1 · Jolpica · TracingInsights · OpenF1</b><br/>90 race weekends<br/>On-demand lap telemetry<br/><br/>Independent project</footer>
+    </aside>;
+}
+
+function CopyLink() {
+    const [message, setMessage] = useState('Copy link');
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(location.href);
+            setMessage('Link copied');
+            window.setTimeout(() => setMessage('Copy link'), 1800);
+        } catch {
+            setMessage('Copy address from bar');
+            window.setTimeout(() => setMessage('Copy link'), 2600);
+        }
+    };
+    return <button className="share-link" onClick={copy} aria-label="Copy link to this view" aria-live="polite">{message}</button>;
+}
+
 function Classification({ race, s, history }: {
     race?: Race;
     s: Session;
@@ -104,7 +167,7 @@ function App({ data }: {
     data: Data;
 }) {
     const [params, update] = useState(() => new URLSearchParams(savedState()));
-    const [collapsed, collapse] = useState(false), [time, seek] = useState(0);
+    const [time, seek] = useState(0);
     const events = React.useMemo(() => [...data.sessions, ...data.history.filter(r => !data.sessions.some(t => t.year === r.year && t.rnd === r.rnd && t.kind === 'R')).map((r): Session => ({ ...r, kind: 'R', source: 'Results + archive', archive: true, drivers: r.rows.map(row => ({ code: row.code, name: row.name, team: row.team, color: '999999', position: row.p, laps: [] })), weather: null, corners: [] }))].sort((a, b) => a.year - b.year || a.rnd - b.rnd), [data]);
     const event = events.find(v => id(v) === params.get('event')) || data.sessions.find(v => id(v) === '2021-4-R') || data.sessions[0] || events[0];
     const eventId = id(event);
@@ -217,40 +280,41 @@ function App({ data }: {
     };
     useEffect(() => { const p = new URLSearchParams(params); p.set('event', eventId); p.set('page', view); if (!pending) p.set('drivers', codes.join(',')); try { localStorage.setItem('apexline', p.toString()); } catch { /* Private storage disabled. */ }
         history.replaceState(null, '', '#' + p); }, [params, eventId, view, pending, codes.join(',')]);
-    const winner = race?.rows[0], pole = race?.rows.find(r => r.grid === 1), fast = race?.rows.find(r => r.rank === '1');
-    const metrics = isRace && race ? [['Race winner', winner?.name, winner?.result], ['Fastest lap', fast?.fastest, fast?.name], [archived ? 'Grid leader' : 'Pole position', pole?.name, pole?.team], ['Race distance', winner ? winner.laps + ' laps' : '—', race?.circuit]] : [['Session leader', s.drivers[0]?.name, s.drivers[0]?.team], ['Quickest valid lap', fmt(Math.min(...pool.map(d => valid(d)[0]?.time))), s.name], ['Drivers', pool.length, 'With valid laps'], ['Session', s.kind, race?.circuit]];
+    const winner = race?.rows[0], fast = race?.rows.find(r => r.rank === '1');
     const sessions = events.filter(o => o.year === s.year);
     const unavailable = needsRace && !isDetailedRace;
     const missingDetail = pending && telemetryRequired && !unavailable;
     const openAlternative = alternative && id(alternative) !== eventId
         ? <button onClick={() => change('event', id(alternative))}>Open {alternative.name} · {alternative.year}</button>
         : null;
-    return <div className={'app ' + (collapsed ? 'closed' : '')}>
-    <aside>
- <button className="logo" aria-label="Collapse navigation" onClick={() => collapse(!collapsed)}>
-    <svg width="34" height="29" viewBox="0 0 36 29" fill="#ff3846"><path d="M0 26 16 2h8L8 26zm12 0L26 5l10 21h-9l-3-8-5 8z"/></svg><b>APEXLINE</b></button>
- <small>Workspace</small>{views.map(v => <button key={v} aria-label={v} className={view === v ? 'active' : ''} title={v} onClick={() => change('page', v)}><Icon n={views.indexOf(v)}/>
-        <span>{v}</span></button>)}
- <footer><b>FastF1 · Jolpica · TracingInsights · OpenF1</b><br />{data.history.length} race weekends<br />On-demand lap telemetry<br /><br />Independent project</footer>
-    </aside>
- <main><nav>
+    return <div className="app">
+    <WorkspaceNav view={view} change={change}/>
+ <main><nav aria-label="Event selection">
     <strong>{view}</strong>
-    <div>
+    <div className="event-selectors">
     <Select label="Season" items={[...new Set(events.map(x => x.year))]} value={s.year} set={v => change('event', id(preferredSeason(events, +v, s)))}/>
     <Select label="Grand Prix" value={s.rnd} items={group(sessions, x => x.name).map(([name, a]) => [a[0].rnd, name])} set={v => change('event', id((sessions.find(x => x.rnd === +v && x.kind === 'R') || sessions.find(x => x.rnd === +v && x.kind !== 'Results') || sessions.find(x => x.rnd === +v))!))}/>
     <Select label="Session" items={sessions.filter(x => x.rnd === s.rnd).map(x => [id(x), x.kind === 'R' ? 'Race' : x.kind === 'Q' ? 'Qualifying · Telemetry' : x.kind === 'Results' ? 'Race · Results only' : x.kind])} value={id(s)} set={v => change('event', v)}/>
+    <CopyLink/>
     </div></nav>
  <article>
-    <div className="title">
+    <div className="title page-heading">
     <div>
     <small>{s.year} Season &nbsp; / &nbsp; Round {String(s.rnd).padStart(2, '0')}</small><h1>{view === 'Overview' ? s.name : view}</h1>
     </div>
- <span>{view !== 'Overview' ? s.name : archived ? 'Archived race · on-demand timing' : s.weather ? s.weather.air + '°C air · ' + s.weather.track + '°C track' : id(s) === '2021-4-R' ? 'Dry race  ·  Barcelona' : 'Weather unavailable'}</span>
+ <span>{view !== 'Overview' ? s.name + ' · ' + (s.kind === 'R' ? 'Race' : s.kind) : archived ? 'Historical results · archive data on demand' : s.weather ? s.weather.air + '°C air · ' + s.weather.track + '°C track' : 'Historical session'}</span>
     </div>
- {view === 'Overview' && <div className="metrics">{metrics.map(([a, b, c]) => <div key={a}>
-            <small>{a}</small><b>{b || '—'}</b>
-            <span>{c}</span>
-            </div>)}</div>}
+    <Coverage raceAvailable={!!race?.rows.length} pending={pending} timingAvailable={enrichedSession.drivers.some(d => valid(d).length > 0)} canArchive={canArchive} traceCount={tracePicks.length} missingTraceCount={missingTraces.length} archiveErrors={archiveErrors} drivers={enrichedSession.drivers} weatherAvailable={!!s.weather}/>
+ {view === 'Overview' && <div className="race-brief">
+    {isRace && race ? <>
+        <div className="race-winner"><small>Race winner</small><h2>{winner?.name || 'Classification unavailable'}</h2><span>{winner?.team} · {winner?.result}</span></div>
+        <div className="race-facts">
+            <div><small>Gap to P2</small><b>{race.rows[1]?.result || '—'}</b><span>{race.rows[1]?.name || 'No second classified result'}</span></div>
+            <div><small>Fastest lap</small><b>{fast?.fastest || '—'}</b><span>{fast?.name || 'Not recorded'}</span></div>
+            <div><small>Race distance</small><b>{winner?.laps ?? '—'} laps</b><span>{race.circuit}</span></div>
+        </div>
+    </> : <div className="race-winner"><small>Session leader</small><h2>{s.drivers[0]?.name || 'Session data unavailable'}</h2><span>{s.name} · {s.drivers.length} drivers in this session</span></div>}
+ </div>}
  {detailedAvailable && !unavailable && !['Models', 'Profiles'].includes(view) && <div className="picks">{chosen.map((d, i) => <div key={d.code} style={{ borderLeftColor: d.ink }}>
  <Select label={'Driver ' + (i + 1)} value={d.code} items={pool.filter(v => !codes.includes(v.code) || v.code === d.code).map(v => v.code)} set={v => change('drivers', codes.map((x, j) => i === j ? v : x).join())}/>
  {d.lap ? <><Select label={'Lap ' + d.code} value={valid(pool.find(v => v.code === d.code)!)[0]?.n === d.lap.n || !valid(pool.find(v => v.code === d.code)!)[0] && valid(d)[0]?.n === d.lap.n ? 'best' : d.lap.n} items={(() => { const best = valid(pool.find(v => v.code === d.code)!)[0] || valid(d)[0]; return [['best', 'Best · L' + best.n] as [string, string], ...valid(d).filter(l => l.n !== best.n).sort((a,b) => a.n-b.n).map(l => [l.n, 'Lap ' + l.n] as [number, string])]; })()} set={v => change(d.code, v)}/>
@@ -277,8 +341,8 @@ function App({ data }: {
             </Panel>)}</div>
  {tracePicks.length > 0 && <Telemetry mini={view === 'Overview'} s={enrichedSession} picks={tracePicks} time={time} seek={seek}/>}
  {view === 'Telemetry' && picks.length > 0 && <Panel title="Recorded lap timing"><Table head={['Driver','Lap','Time','S1','S2','S3']} rows={picks.map(d => [d.code,d.lap.n,fmt(d.lap.time),...d.lap.sectors.map(v => v ?? '—')])}/></Panel>}
- {view === 'Overview' && winner && isRace && <Panel title="Race insights">
-            <p>{winner.name} won the race. {fast?.name ? fast.name + ' set the fastest recorded race lap.' : ''}</p>
+ {view === 'Overview' && winner && isRace && <Panel title="Race insight">
+            <p>{winner.name} won the race. {fast?.name ? fast.name + ' set the fastest recorded race lap.' : 'No fastest lap was recorded.'} Classification and lap data availability are listed above.</p>
             </Panel>}</>}
  {detailedAvailable && ['Race analysis','Strategy'].includes(view) && canArchive && missingMeta.length > 0 && <Panel title="Driver data coverage">
     <p role="status">{missingMeta.map(d => d.code + ': ' + (archiveErrors[driverKey(d.code)] ? 'additional timing/tyre data unavailable' : 'loading archived lap and tyre data')).join(' · ')}</p>
