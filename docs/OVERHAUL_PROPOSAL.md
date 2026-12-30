@@ -118,7 +118,7 @@ Checks run against the local build:
 - `npm run lint` and `npm run build` — passed.
 - All four Playwright tests passed in separate `SINGLE_PROCESS=1` invocations. One combined run could not complete because Chromium was terminated by the macOS sandbox between test contexts; no app assertion failed in that run. The separate runs verified overview interactions, all six hosted workspaces, archive failure/retry, timing-only data, and 390 px mobile overflow.
 
-The measurements above are test results, not user-study evidence. Hosted deployment and live archive behavior were not rechecked in this local redesign task.
+The measurements above are test results, not user-study evidence. Release commit `5adcc8acb2490c3e446c2a91252b6f13205e1bb7` was pushed to `main`; GitHub Actions `Apexline` run 6 and `fresh-clone-ci` run 13 both passed. The public Render URL returned HTTP 200 on 2026-12-30, but still reported a 2026-12-16 last-modified date and the old “Collapse navigation” control. The new revision is not verified live, and no Render dashboard/API deployment access was available to investigate or trigger a deployment.
 
 ## Evidence and references
 
