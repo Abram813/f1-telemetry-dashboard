@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Session, Picked, Lap, Model, Race, mean, sd, clean, fmt, group, compounds, ink, signed, slope, indices, corners, csv } from './data';
+import { Session, Picked, Lap, Model, Race, mean, sd, clean, fmt, group, compounds, signed, slope, indices, corners, csv } from './data';
 import { Panel, Chart, Select, Table, Series } from './ui';
 
 export function Telemetry({ s, picks, time, seek, mini = false }: {
@@ -15,7 +15,7 @@ export function Telemetry({ s, picks, time, seek, mini = false }: {
     const channels = mini ? ['Speed'] : ['Speed', 'Throttle', 'Brake', 'Gear', 'RPM', 'DRS', 'Delta'];
     const lines = picks.flatMap(d => channels.map((name, k) => {
         const tr = d.lap.tr;
-        return { name: d.code + ' ' + name, x, y: k === 6 ? indices.map(i => (tr[1][i] - ref[1][i]) / 1000) : tr[k + 2] as number[], color: d.ink, axis: k ? k + 1 : undefined, step: [2, 3, 5].includes(k) };
+        return { name: d.code + ' ' + name, x, y: k === 6 ? indices.map(i => (tr[1][i] - ref[1][i]) / 1000) : tr[k + 2] as number[], color: d.ink, dash: d.dash, axis: k ? k + 1 : undefined, step: [2, 3, 5].includes(k) };
     }));
     const marks = corners(s, ref);
     const sectors = picks[0].lap.sectors.map((v, k) => [k + 1, ...picks.map(d => d.lap.sectors[k])]);
@@ -44,7 +44,7 @@ export function RaceView({ s, picks }: {
     const sc = [...new Set(laps.filter(l => /[467]/.test(l.status)).map(l => l.n))];
     const first = new Map(group(laps.filter(l => l.end != null), l => String(l.n)).map(([n, a]) => [+n, Math.min(...a.map(l => l.end))]));
     const reference = new Map(picks[0].laps.map(l => [l.n, l.end]));
-    const series = (fn: (l: Lap) => number | null) => picks.map(d => ({ name: d.code, x: d.laps.map(l => l.n), y: d.laps.map(fn), color: d.ink }));
+    const series = (fn: (l: Lap) => number | null) => picks.map(d => ({ name: d.code, x: d.laps.map(l => l.n), y: d.laps.map(fn), color: d.ink, dash: d.dash }));
     const stats = s.drivers.map(d => { const known = d.laps.some(l => l.status); const t = (known ? clean(d) : d.laps.filter(l => !l.pitStop && l.n > 1)).map(l => l.time).filter(t => Number.isFinite(t) && t > 0); return { d, t, spread: sd(t) }; }).filter(r => r.t.length >= 10).sort((a, b) => a.spread - b.spread);
     const [metric, set] = useState('Position');
     const options: Record<string, (l: Lap) => number | null> = { 'Position': l => l.p, 'Lap time': l => l.time, 'Leader gap': l => s.source !== 'Results + archive' && l.end != null && first.has(l.n) ? l.end - first.get(l.n)! : null, 'Driver gap': l => l.end && reference.get(l.n) ? l.end - reference.get(l.n)! : null };

@@ -31,6 +31,7 @@ export type Driver = {
 export type Picked = Driver & {
     lap: Lap;
     ink: string;
+    dash: number;
 };
 export type Session = {
     year: number;
@@ -95,7 +96,6 @@ export const fmt = (n: number) => Number.isFinite(n) ? Math.floor(n / 60) + ':' 
 export const signed = (n: number) => (n > 0 ? '+' : '') + n.toFixed(3);
 export const valid = (d: Driver) => d.laps.filter(l => Number.isFinite(l.time) && l.time > 0).sort((a, b) => Number(!!b.tr) - Number(!!a.tr) || Number(!!a.reason) - Number(!!b.reason) || a.time - b.time);
 export const clean = (d: Driver) => d.laps.filter(l => !l.reason && l.status === '1');
-export const ink = (d: Driver) => ({ '0600EF': '#5a86ff', '900000': '#ff535c', '006F62': '#35bd92' }[d.color] || ('#' + (d.color || 'bbbbbb')));
 export const compounds: Record<string, string> = { SOFT: '#ff545f', MEDIUM: '#ffce47', HARD: '#ebeff7', INTERMEDIATE: '#50d889', WET: '#5595ff' };
 export const indices = Array.from({ length: 301 }, (_, i) => i);
 

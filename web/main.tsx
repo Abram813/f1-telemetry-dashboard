@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Data, Session, Race, Row, Picked, Driver, id, fmt, valid, ink, group, csv, mean, sd } from './data';
+import { Data, Session, Race, Row, Picked, Driver, id, fmt, valid, group, csv, mean, sd } from './data';
+import { teamColor } from './team-colors';
 import { Panel, Table, Select, Chart, Track } from './ui';
 import { RaceView, Strategy, Models, Telemetry } from './analysis';
 import { archiveLaps, archiveTrace, archiveCorners, ArchiveTrace } from './archive';
@@ -91,7 +92,7 @@ function Classification({ race, s, history }: {
         <Select label="Sort results" value={sort} items={['Pos', 'Name', 'Grid']} set={order}/>
         <button onClick={() => csv('results', [Object.keys(rows[0] || {}), ...shown.map(r => Object.values(r))])}>CSV ↓</button>
         </div>
- <Table head={['Pos', 'Driver', 'Time / gap', 'Pts']} rows={shown.map(r => [String(r.p).padStart(2, '0'), <span className="driver" style={{ borderColor: s.drivers.find(d => d.code === r.code) ? ink(s.drivers.find(d => d.code === r.code)!) : 'gray' }}>{r.name}<small>{r.team} · Grid {r.grid || 'Pit'}</small></span>, r.result || r.status, r.points])}/></> : <>
+ <Table head={['Pos', 'Driver', 'Time / gap', 'Pts']} rows={shown.map(r => [String(r.p).padStart(2, '0'), <span className="driver" style={{ borderColor: teamColor(s.year, r.team) }}>{r.name}<small>{r.team} · Grid {r.grid || 'Pit'}</small></span>, r.result || r.status, r.points])}/></> : <>
         <p>Race points through round {s.rnd}. Sprint points and championship adjustments excluded.</p>
         <Table head={['Pos', tab, 'Wins', 'Pts']} rows={standings.map((r, i) => [i + 1, r.name, r.wins, r.points])}/></>}
  </Panel>;
@@ -124,7 +125,11 @@ function Profiles({ history, season }: {
  <p>Head to head · {pair[0]} {wins.join(' – ')} {pair[1]} in shared rounds by classified order, using each team’s best car. *Non-finishes include DNFs, exclusions and non-starts. Finish averages use finishers only.</p>
     </Panel>
  <Panel title="Cumulative race points">
-    <Chart labels={['Points']} unit="Race index" lines={stats.map((v, i) => ({ name: v.name, x: races.map((_, j) => j + 1), y: v.y, color: i ? '#6394ff' : '#19ddbd' }))}/>
+    <p>Points are marked in the team color for each recorded race entry.</p>
+    <Chart labels={['Points']} unit="Race index" lines={stats.map((v, i) => ({
+        name: v.name, x: races.map((_, j) => j + 1), y: v.y, color: '#a6afbd', dash: i,
+        pointColors: v.results.map((rows, j) => rows.length ? teamColor(races[j].year, rows[0].team) : 'transparent'),
+    }))}/>
     </Panel>
  <Panel title="Race history">
     <Table head={['Year', 'Grand Prix', ...pair.map(v => v + ' · Q → finish')]} rows={races.map((r, i) => [r.year, r.name, ...stats.map(x => x.results[i].map(y => y.code + ' ' + (y.q ?? '—') + ' → ' + y.p).join(' / ') || '—')])}/>
@@ -213,7 +218,8 @@ function App({ data }: {
     const [cornerData, setCornerData] = useState<Record<string, number[][]>>({});
     const driverKey = (code: string) => eventId + ':' + code;
     const traceKey = (code: string, n: number) => driverKey(code) + ':' + n;
-    const chosen = codes.map((code, k) => {
+    const colorCounts = new Map<string, number>();
+    const chosen = codes.map(code => {
         const d = pool.find(d => d.code === code)!;
         const enriched = rich[driverKey(code)] || d;
         const base = valid(d), laps = valid(enriched);
@@ -221,8 +227,11 @@ function App({ data }: {
         const lapNumber = requested || base[0]?.n || laps[0]?.n;
         const lap = laps.find(l => l.n === lapNumber) || laps[0];
         const trace = lap && traces[traceKey(code, lap.n)];
-        return { ...enriched, lap: lap && trace ? { ...lap, tr: trace.trace, traceSource: trace.source } : lap,
-            ink: codes.slice(0, k).some(c => pool.find(v => v.code === c)?.color === d.color) ? ['#fbc653','#6394ff','#19ddbd'][k-1] : ink(d) };
+        const ink = teamColor(s.year, d.team, d.color);
+        const dash = colorCounts.get(ink) ?? 0;
+        colorCounts.set(ink, dash + 1);
+        return { ...enriched, ink, dash,
+            lap: lap && trace ? { ...lap, tr: trace.trace, traceSource: trace.source } : lap };
     });
     const picks: Picked[] = chosen.filter(d => d.lap);
     const tracePicks = picks.filter(d => d.lap.tr);

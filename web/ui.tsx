@@ -36,7 +36,9 @@ export type Series = {
     color: string;
     axis?: number;
     step?: boolean;
+    dash?: number;
     dots?: boolean;
+    pointColors?: string[];
 };
 declare const Plotly: {
     react: (el: HTMLElement, data: object[], layout: object, options: object) => Promise<void>;
@@ -73,7 +75,7 @@ export function Chart({ lines, labels, reverse, unit = 'Lap', seek, cursor, band
         const axis = { gridcolor: '#252b34', zerolinecolor: '#49515d', fixedrange: true, automargin: false };
         const layout: Record<string, unknown> = { paper_bgcolor: 'transparent', plot_bgcolor: 'transparent', font: { color: '#aeb8c6', size: 11, family: 'monospace' }, margin: { l: 72, r: 22, t: 16, b: 47 }, hovermode: 'x unified', hoversubplots: 'axis', hoverlabel: { bgcolor: '#151a23' }, showlegend: false, xaxis: { ...axis, fixedrange: false, title: { text: unit }, anchor: 'y' + (n === 1 ? '' : n) }, dragmode: 'zoom', shapes: bands.map(x => ({ type: 'rect', xref: 'x', yref: 'paper', x0: x - .5, x1: x + .5, y0: 0, y1: 1, line: { width: 0 }, fillcolor: 'rgba(255,195,55,.13)' })) };
         labels.forEach((text, i) => layout['yaxis' + (i ? i + 1 : '')] = { ...axis, title: { text, font: { size: 11 } }, domain: [1 - (i + 1) / n + .025, 1 - i / n - .025], dtick: text === 'Position' ? 1 : undefined, autorange: reverse ? 'reversed' : true });
-        const data = lines.map(l => ({ name: l.name, x: l.x, y: l.y, yaxis: 'y' + (l.axis || ''), type: 'scatter', mode: l.dots ? 'markers' : 'lines', marker: { color: l.color, size: 5 }, line: { color: l.color, width: 1.8, shape: l.step ? 'hv' : 'linear' } }));
+        const data = lines.map(l => ({ name: l.name, x: l.x, y: l.y, yaxis: 'y' + (l.axis || ''), type: 'scatter', mode: l.dots ? 'markers' : l.pointColors ? 'lines+markers' : 'lines', marker: { color: l.pointColors ?? l.color, size: 5 }, line: { color: l.color, width: 1.8, dash: ['solid', 'dash', 'dot', 'dashdot'][l.dash ?? 0], shape: l.step ? 'hv' : 'linear' } }));
         let active = true;
         // Serialize asynchronous Plotly draws and purges. Archive traces may
         // arrive back-to-back; removing a plot during its draw corrupts it.
@@ -134,7 +136,7 @@ export function Track({ s, picks, time, setTime }: {
  <div className="map">
  <svg viewBox="0 0 640 302" role="img" aria-label="Racing line from car position samples">
  <polyline points={pts.join(' ')} fill="none" stroke="#343d4a" strokeWidth="11" strokeLinejoin="round"/>
- {mode === 'Drivers' ? picks.map((d, k) => <polyline key={d.code} points={path(d.lap.tr).join(' ')} fill="none" stroke={d.ink} strokeWidth={8 - k * 2}/>) : indices.slice(1).map(j => <line key={j} x1={pts[j - 1][0]} y1={pts[j - 1][1]} x2={pts[j][0]} y2={pts[j][1]} strokeWidth={6} strokeLinecap="round" stroke={mode === 'Speed' ? heat(t[2][j]) : mode === 'Throttle' ? 'hsl(164,85%,' + (20 + t[3][j] * .42) + '%)' : t[4][j] ? '#ff384a' : '#788598'} onClick={() => { play(false); setTime(t[1][j] / 1000); }}><title>{Math.round(j * t[0] / 300)} m · {t[2][j]} km/h</title></line>)}
+ {mode === 'Drivers' ? picks.map((d, k) => <polyline key={d.code} points={path(d.lap.tr).join(' ')} fill="none" stroke={d.ink} strokeWidth={8 - k * 2} strokeDasharray={['none', '8 5', '2 4', '8 4 2 4'][d.dash]}/>) : indices.slice(1).map(j => <line key={j} x1={pts[j - 1][0]} y1={pts[j - 1][1]} x2={pts[j][0]} y2={pts[j][1]} strokeWidth={6} strokeLinecap="round" stroke={mode === 'Speed' ? heat(t[2][j]) : mode === 'Throttle' ? 'hsl(164,85%,' + (20 + t[3][j] * .42) + '%)' : t[4][j] ? '#ff384a' : '#788598'} onClick={() => { play(false); setTime(t[1][j] / 1000); }}><title>{Math.round(j * t[0] / 300)} m · {t[2][j]} km/h</title></line>)}
  {marks.map(([n, j]) => {
             const [x, y] = pts[j], a = pts[Math.max(0, j - 3)], b = pts[Math.min(300, j + 3)], angle = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2;
             const sign = (x - 320) * Math.cos(angle) + (y - 151) * Math.sin(angle) > 0 ? 1 : -1;
@@ -145,7 +147,7 @@ export function Track({ s, picks, time, setTime }: {
  </svg>
  <div className="scale">{picks[0].code} · L{picks[0].lap.n} {mode === 'Speed' ? <>80 <b /> 325 km/h</> : mode}</div>
  </div>
- <div className="readings">{picks.map(d => <span key={d.code} style={{ color: d.ink }}>{d.code} <strong>{d.lap.tr[2][at(d)]}</strong> km/h</span>)}<small>{Math.round(i * t[0] / 300)} m</small>
+ <div className="readings">{picks.map(d => <span key={d.code}><i className="driver-swatch" style={{ backgroundColor: d.ink }} aria-hidden="true"/>{d.code} <strong>{d.lap.tr[2][at(d)]}</strong> km/h</span>)}<small>{Math.round(i * t[0] / 300)} m</small>
     </div>
  <div className="transport">
     <button aria-label={playing ? 'Pause' : 'Play'} onClick={() => play(!playing)}>{playing ? 'Ⅱ' : '▶'}</button>

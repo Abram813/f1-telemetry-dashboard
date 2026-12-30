@@ -190,6 +190,26 @@ test('Hosted season switching, on-demand telemetry and all race workspaces', asy
   expect(errors).toEqual([])
 })
 
+test('Driver colors follow the race team and season without archive telemetry', async ({page:p})=>{
+  await mockArchive(p,{offline:true})
+  await p.goto(url+'#event=2021-4-R&drivers=ALO,OCO')
+  const driverColor=(name,color)=>expect(p.locator('.driver').filter({hasText:name})).toHaveCSS('border-left-color',color)
+  const selectedColor=(name,color)=>expect(p.locator('.picks > div').filter({has:p.getByLabel('Lap '+name,{exact:true})})).toHaveCSS('border-left-color',color)
+  await driverColor('Fernando Alonso','rgb(0, 144, 255)')
+  if(manifest().sessions.some(s=>sessionId(s)==='2021-4-R'&&s.hasTelemetry)){
+    await selectedColor('ALO','rgb(0, 144, 255)')
+    await selectedColor('OCO','rgb(0, 144, 255)')
+    await expect(p.locator('.js-plotly-plot .scatterlayer .js-line').nth(1)).toHaveCSS('stroke-dasharray',/^[1-9]/)
+  }
+  await p.getByLabel('Season',{exact:true}).selectOption('2023')
+  await p.getByLabel('Grand Prix',{exact:true}).selectOption('1')
+  await driverColor('Fernando Alonso','rgb(53, 140, 117)')
+  await driverColor('Max Verstappen','rgb(54, 113, 198)')
+  await p.getByLabel('Season',{exact:true}).selectOption('2024')
+  await p.getByLabel('Grand Prix',{exact:true}).selectOption('1')
+  await driverColor('Valtteri Bottas','rgb(82, 226, 82)')
+})
+
 test('Missing archive trace leaves timing and retry available',async({page:p})=>{
   const catalog=manifest()
   const race=catalog.history.find(r=>r.year===2022&&!catalog.sessions.some(s=>s.year===r.year&&s.rnd===r.rnd&&s.hasTelemetry))

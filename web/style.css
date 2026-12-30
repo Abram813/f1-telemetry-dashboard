@@ -648,3 +648,12 @@ td { color:#d7dee7; }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration:.01ms!important; animation-iteration-count:1!important; scroll-behavior:auto!important; transition-duration:.01ms!important; }
 }
+
+.driver-swatch {
+  display:inline-block;
+  width:9px;
+  height:9px;
+  margin-right:6px;
+  border:1px solid #c1cad6;
+  border-radius:50%;
+}
